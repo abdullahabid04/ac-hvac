@@ -258,7 +258,7 @@
                                 <div class="temp-dial-inner">
                                     <p class="text-[8px] font-semibold uppercase tracking-[0.12em] text-muted">Setpoint</p>
                                     <p class="mt-0.5 temp-text-sm">
-                                        <span x-text="(requestedSetpoint !== null && requestedSetpoint !== undefined) ? requestedSetpoint : '—'"></span><span class="text-[14px] align-top">°C</span>
+                                        <span x-text="(desiredSetpoint !== null && desiredSetpoint !== undefined) ? desiredSetpoint : '—'"></span><span class="text-[14px] align-top">°C</span>
                                     </p>
                                 </div>
                             </div>
