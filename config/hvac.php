@@ -10,9 +10,9 @@ return [
     | records "Disabled" as a recommendation that still needs client approval.
     */
     'device_offline_after_minutes' => (int) env('HVAC_DEVICE_OFFLINE_AFTER_MINUTES', 5),
-    'state_stale_after_minutes' => (int) env('HVAC_STATE_STALE_AFTER_MINUTES', 60),
+    'state_stale_after_minutes' => (int) env('HVAC_STATE_STALE_AFTER_MINUTES', 5),
     'command_ttl_seconds' => (int) env('HVAC_COMMAND_TTL_SECONDS', 120),
-    'heartbeat_interval_seconds' => 1,
+    'heartbeat_interval_seconds' => 30,
     'default_remote_policy' => env('HVAC_DEFAULT_REMOTE_POLICY', 'disabled'),
     'temperature_default_step' => 1,
 
