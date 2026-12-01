@@ -90,7 +90,7 @@ class DeviceController extends ApiController
         $desiredPower = $ac->desiredPowerStateBool();
         $desiredSetpoint = $ac->desiredTemperatureSetpointC();
 
-        $interval = (int) config('hvac.heartbeat_interval_seconds', 1);
+        $interval = (int) config('hvac.heartbeat_interval_seconds', 60);
 
         return $this->ok([
             's' => $desiredPower,
