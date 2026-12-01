@@ -77,8 +77,22 @@
                             $cmdUrl = route('acs.commands.store', $ac);
                             $pollUrl = route('commands.show', ['command' => '__COMMAND__']);
                             $obsAt = $snapshot?->observed_at?->toIso8601String() ?? '';
-                            $deviceStatusClass = $device ? 'ac-list-chip-small-online' : 'ac-list-chip-small-unknown';
-                            $deviceStatusText = $device ? $device->connectivity()->label() : 'Unknown';
+                            $connectivity = 'unknown';
+                            if ($device) {
+                                if (in_array($device->status, ['revoked', 'suspended', 'unprovisioned'], true)) {
+                                    $connectivity = 'offline';
+                                } elseif (!$device->last_seen_at) {
+                                    $connectivity = 'unknown';
+                                } elseif ($device->last_seen_at->greaterThanOrEqualTo(now()->subMinutes(10))) {
+                                    $connectivity = 'online';
+                                } elseif ($device->last_seen_at->greaterThanOrEqualTo(now()->subMinutes(5))) {
+                                    $connectivity = 'unknown';
+                                } else {
+                                    $connectivity = 'offline';
+                                }
+                            }
+                            $deviceStatusClass = 'ac-list-chip-small-' . $connectivity;
+                            $deviceStatusText = $device ? ucfirst($connectivity) : 'Unknown';
                         @endphp
             <article x-data="acControl" x-init="config = {
                 acId: {{ $ac->id }},
@@ -187,8 +201,22 @@
                 $minVal = $profile?->temperature_min_c ?? 16;
                 $maxVal = $profile?->temperature_max_c ?? 30;
                 $stepVal = (float) ($profile?->temperature_step_c ?? 1);
-                $deviceStatusClass = $device ? 'ac-list-chip-small-online' : 'ac-list-chip-small-unknown';
-                $deviceStatusText = $device ? $device->connectivity()->label() : 'Unknown';
+                $connectivity = 'unknown';
+                            if ($device) {
+                                if (in_array($device->status, ['revoked', 'suspended', 'unprovisioned'], true)) {
+                                    $connectivity = 'offline';
+                                } elseif (!$device->last_seen_at) {
+                                    $connectivity = 'unknown';
+                                } elseif ($device->last_seen_at->greaterThanOrEqualTo(now()->subMinutes(10))) {
+                                    $connectivity = 'online';
+                                } elseif ($device->last_seen_at->greaterThanOrEqualTo(now()->subMinutes(5))) {
+                                    $connectivity = 'unknown';
+                                } else {
+                                    $connectivity = 'offline';
+                                }
+                            }
+                            $deviceStatusClass = 'ac-list-chip-small-' . $connectivity;
+                            $deviceStatusText = $device ? ucfirst($connectivity) : 'Unknown';
             @endphp
             <article x-data="acControl" x-init="config = {
                 acId: {{ $ac->id }},

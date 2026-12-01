@@ -209,7 +209,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         get isOn() {
-            return this.desiredPower === 'on';
+            return this.reportedPower === 'known_on';
         },
 
         get displayPower() {
