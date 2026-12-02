@@ -10,6 +10,7 @@ use App\Http\Requests\UpdatePasswordRequest;
 use App\Http\Requests\UpdateProfileRequest;
 use App\Http\Requests\UpdateRemotePolicyRequest;
 use App\Models\NotificationPreference;
+use App\Models\GlobalPollingSetting;
 use App\Models\RemotePolicy;
 use App\Services\ActivityService;
 use App\Services\AuditService;
@@ -55,6 +56,10 @@ class SettingsController extends Controller
             'policyScopes' => [
                 'organization' => 'Organization',
             ],
+            'pollingInterval' => (int) GlobalPollingSetting::firstOrCreate(
+                ['key' => 'heartbeat_interval_seconds'],
+                ['value' => 30, 'updated_by' => $user->id]
+            )->value,
         ]);
     }
 

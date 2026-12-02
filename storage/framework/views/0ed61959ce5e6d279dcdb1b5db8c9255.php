@@ -306,6 +306,50 @@
                     </div>
                 </form>
             </section>
+
+            <section class="card overflow-hidden" id="polling-settings">
+                <div class="card-header">
+                    <div class="flex items-start gap-2.5">
+                        <span class="icon-tile bg-blue-50 text-blue-600"><?php if (isset($component)) { $__componentOriginalce262628e3a8d44dc38fd1f3965181bc = $component; } ?>
+<?php if (isset($attributes)) { $__attributesOriginalce262628e3a8d44dc38fd1f3965181bc = $attributes; } ?>
+<?php $component = Illuminate\View\AnonymousComponent::resolve(['view' => 'components.icon','data' => ['name' => 'clock','size' => 16]] + (isset($attributes) && $attributes instanceof Illuminate\View\ComponentAttributeBag ? $attributes->all() : [])); ?>
+<?php $component->withName('icon'); ?>
+<?php if ($component->shouldRender()): ?>
+<?php $__env->startComponent($component->resolveView(), $component->data()); ?>
+<?php if (isset($attributes) && $attributes instanceof Illuminate\View\ComponentAttributeBag): ?>
+<?php $attributes = $attributes->except(\Illuminate\View\AnonymousComponent::ignoredParameterNames()); ?>
+<?php endif; ?>
+<?php $component->withAttributes(['name' => 'clock','size' => 16]); ?>
+<?php echo $__env->renderComponent(); ?>
+<?php endif; ?>
+<?php if (isset($__attributesOriginalce262628e3a8d44dc38fd1f3965181bc)): ?>
+<?php $attributes = $__attributesOriginalce262628e3a8d44dc38fd1f3965181bc; ?>
+<?php unset($__attributesOriginalce262628e3a8d44dc38fd1f3965181bc); ?>
+<?php endif; ?>
+<?php if (isset($__componentOriginalce262628e3a8d44dc38fd1f3965181bc)): ?>
+<?php $component = $__componentOriginalce262628e3a8d44dc38fd1f3965181bc; ?>
+<?php unset($__componentOriginalce262628e3a8d44dc38fd1f3965181bc); ?>
+<?php endif; ?></span>
+                        <div>
+                            <h2 class="card-title">Heartbeat Interval</h2>
+                            <p class="card-subtitle">How often devices poll the backend for commands</p>
+                        </div>
+                        <span class="badge badge-info"><?php echo e($pollingInterval); ?>s</span>
+                    </div>
+                </div>
+                <form method="POST" action="<?php echo e(route('settings.polling.update')); ?>" class="p-4 sm:grid-cols-2 md:p-[18px]">
+                    <?php echo csrf_field(); ?>
+                    <?php echo method_field('PUT'); ?>
+                    <div class="sm:col-span-2">
+                        <label class="label" for="polling_interval_seconds">Polling interval</label>
+                        <input id="polling_interval_seconds" name="polling_interval_seconds" type="number" value="<?php echo e($pollingInterval); ?>" class="input" min="30" max="600">
+                        <p class="mt-0.5 text-[10.5px] text-muted">Minimum 30 seconds, maximum 600 seconds (10 minutes).</p>
+                    </div>
+                    <div class="sm:col-span-2">
+                        <button type="submit" class="btn btn-primary">Update interval</button>
+                    </div>
+                </form>
+            </section>
         </div>
     </div>
 
