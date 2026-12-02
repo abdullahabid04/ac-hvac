@@ -28,12 +28,12 @@
     "src": "node_modules/@fontsource-variable/inter/files/inter-vietnamese-wght-normal.woff2"
   },
   "resources/css/app.css": {
-    "file": "assets/app-CMGshYNy.css",
+    "file": "assets/app-Cu95Vqgl.css",
     "src": "resources/css/app.css",
     "isEntry": true
   },
   "resources/js/app.js": {
-    "file": "assets/app-BT3jJaTM.js",
+    "file": "assets/app-BGupz1YO.js",
     "name": "app",
     "src": "resources/js/app.js",
     "isEntry": true
