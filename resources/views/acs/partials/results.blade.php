@@ -149,7 +149,11 @@
                                 @click="changeSetpoint(1)"
                                 aria-label="Increase setpoint">
                                 <span class="text-[13px] font-light leading-none">+</span>
-                            </button>
+                                </button>
+                            <div class="flex flex-col items-center sm:gap-1 mt-2">
+                                <span class="text-[9px] text-muted uppercase">Actual:</span>
+                                <span class="text-[10px] font-semibold" x-text="isReportedOn ? 'ON' : (reportedPower === 'known_off' ? 'OFF' : '—')"></span>
+                            </div>
                         </div>
                     </div>
                     <div class="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3 min-w-[110px]">
@@ -267,6 +271,11 @@
                                     OFF
                                 </span>
                             </button>
+                            <div class="flex flex-col items-center sm:gap-1 mt-2">
+                                <span class="text-[9px] text-muted uppercase">Actual:</span>
+                                <span class="text-[10px] font-semibold" x-text="isReportedOn ? 'ON' : (reportedPower === 'known_off' ? 'OFF' : '—')"></span>
+                            </div>
+
                         </div>
 
                         <div class="flex flex-col items-center">

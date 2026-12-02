@@ -204,11 +204,15 @@ document.addEventListener('alpine:init', () => {
             this.reportedSetpoint = this.config.setpoint;
             this.reportedAt = this.config.observedAt || null;
             this.reportedQuality = this.config.quality || 'unknown';
-            this.desiredPower = this.config.desired_power ?? null;
-            this.desiredSetpoint = this.config.desired_setpoint ?? null;
+            this.desiredPower = this.desiredPower ?? this.config.desired_power ?? null;
+            this.desiredSetpoint = this.desiredSetpoint ?? this.config.desired_setpoint ?? null;
         },
 
         get isOn() {
+            return this.desiredPower === 'on';
+        },
+
+        get isReportedOn() {
             return this.reportedPower === 'known_on';
         },
 
