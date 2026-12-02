@@ -10,6 +10,7 @@ use App\Models\Device;
 use App\Services\AcStateProjectionService;
 use App\Services\DeviceEventIngestionService;
 use App\Services\RemotePolicyResolver;
+use App\Models\GlobalPollingSetting;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -90,7 +91,7 @@ class DeviceController extends ApiController
         $desiredPower = $ac->desiredPowerStateBool();
         $desiredSetpoint = $ac->desiredTemperatureSetpointC();
 
-        $interval = (int) config('hvac.heartbeat_interval_seconds', 60);
+        $interval = GlobalPollingSetting::getInterval();
 
         return $this->ok([
             's' => $desiredPower,

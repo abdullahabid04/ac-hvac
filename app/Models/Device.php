@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\ConnectivityStatus;
 use App\Models\Concerns\BelongsToOrganization;
+use App\Models\GlobalPollingSetting;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -81,10 +82,19 @@ class Device extends Model
             return ConnectivityStatus::Unknown;
         }
 
-        $threshold = (int) config('hvac.device_offline_after_minutes', 5);
+        $interval = (int) GlobalPollingSetting::getInterval();
 
-        return $this->last_seen_at->greaterThanOrEqualTo(now()->subMinutes($threshold))
-            ? ConnectivityStatus::Online
-            : ConnectivityStatus::Offline;
+        // Device is online if last seen within the heartbeat interval
+        if ($this->last_seen_at->greaterThanOrEqualTo(now()->subMinutes($interval))) {
+            return ConnectivityStatus::Online;
+        }
+
+        // Device is checking if last seen within twice the interval (missed one cycle)
+        if ($this->last_seen_at->greaterThanOrEqualTo(now()->subMinutes($interval * 2))) {
+            return ConnectivityStatus::Checking;
+        }
+
+        // Device is offline if no heartbeat within two intervals
+        return ConnectivityStatus::Offline;
     }
 }

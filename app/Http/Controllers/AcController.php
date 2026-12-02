@@ -18,6 +18,7 @@ use App\Models\Device;
 use App\Models\Floor;
 use App\Models\IrProfileVersion;
 use App\Models\RemotePolicy;
+use App\Models\GlobalPollingSetting;
 use App\Models\Site;
 use App\Models\Space;
 use App\Services\AcCommandService;
@@ -56,6 +57,7 @@ class AcController extends Controller
             'space_id' => $request->integer('space_id') ?: null,
             'state' => (string) $request->query('state', ''),
             'connectivity' => (string) $request->query('connectivity', ''),
+            'pollingInterval' => GlobalPollingSetting::getInterval(),
             'sort' => (string) $request->query('sort', 'asset_code'),
             'direction' => $request->query('direction') === 'desc' ? 'desc' : 'asc',
             'view' => $request->query('view') === 'table' ? 'table' : 'grid',

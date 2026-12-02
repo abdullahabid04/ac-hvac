@@ -368,6 +368,13 @@ document.addEventListener('alpine:init', () => {
             if (this.building_id && !this.filteredBuildings.find(b => b.id == this.building_id)) this.building_id = null;
             if (this.floor_id && !this.filteredFloors.find(f => f.id == this.floor_id)) this.floor_id = null;
             if (this.space_id && !this.filteredSpaces.find(s => s.id == this.space_id)) this.space_id = null;
+
+            this.pollingInterval = this.config.pollingInterval ?? 5;
+
+            // Start periodic refresh using the configured interval to keep device connectivity,
+            // power state, and other data fresh without full page reload.
+            this.fetchResults();
+            setInterval(() => this.fetchResults(), this.pollingInterval * 1000);
         },
 
         get filteredBuildings() {

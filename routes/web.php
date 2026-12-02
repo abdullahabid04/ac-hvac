@@ -9,6 +9,7 @@ use App\Http\Controllers\LocationsController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\SettingsController;
+use App\Http\Controllers\PollingSettingsController;
 use App\Http\Controllers\SimulatorController;
 use Illuminate\Support\Facades\Route;
 
@@ -65,6 +66,8 @@ Route::middleware(['auth', 'organization'])->group(function () {
     Route::put('/settings/password', [SettingsController::class, 'updatePassword'])->name('settings.password.update');
     Route::put('/settings/notifications', [SettingsController::class, 'updateNotificationPreferences'])->name('settings.notifications.update');
     Route::put('/settings/policy', [SettingsController::class, 'updatePolicy'])->name('settings.policy.update');
+    Route::get('/settings/polling', [PollingSettingsController::class, 'edit'])->name('settings.polling.edit');
+    Route::put('/settings/polling', [PollingSettingsController::class, 'update'])->name('settings.polling.update');
 
     if (app()->environment('local')) {
         Route::get('/dev/simulator', [SimulatorController::class, 'index'])->name('dev.simulator');

@@ -24,6 +24,7 @@
             'floors' => $floors,
             'spaces' => $spaces,
             'currentView' => $currentView,
+            'pollingInterval' => $filters['pollingInterval'],
             'routeUrl' => route('acs.index'),
             'gridUrl' => $gridUrl,
             'tableUrl' => $tableUrl,
