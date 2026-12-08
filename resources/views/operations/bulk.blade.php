@@ -15,10 +15,17 @@
     </div>
 
     <form method="POST" action="{{ route('operations.bulk.store') }}" class="grid gap-4 xl:grid-cols-[1fr_360px]"
-          x-data="{
+          x-data="operationsTargetPreview({
+              previewUrl: '{{ route('operations.targets.preview') }}',
               targetType: '{{ $initialTarget }}',
-              actionType: '{{ old('action_type', $actions->first()?->action_type ?? 'turn_on') }}'
-          }">
+              actionType: '{{ old('action_type', $actions->first()?->action_type ?? 'turn_on') }}',
+              groupId: '{{ $initialGroup ?: '' }}',
+              selectedIds: @js($selectedIds),
+              filters: @js($filters),
+              buildings: @js($buildings->map(fn ($b) => ['id' => $b->id, 'site_id' => $b->site_id, 'name' => $b->name])->values()),
+              floors: @js($floors->map(fn ($f) => ['id' => $f->id, 'building_id' => $f->building_id, 'name' => $f->name])->values()),
+              spaces: @js($spaces->map(fn ($s) => ['id' => $s->id, 'floor_id' => $s->floor_id, 'name' => $s->name])->values())
+          })">
         @csrf
 
         <div class="space-y-4">
@@ -68,7 +75,7 @@
                 <div class="space-y-3 p-4">
                     <div>
                         <label class="label" for="bulk-target-type">Target source</label>
-                        <select id="bulk-target-type" name="target_type" class="select" x-model="targetType" required>
+                        <select id="bulk-target-type" name="target_type" class="select" x-model="targetType" @change="schedulePreview(0)" required>
                             @foreach ($targetTypes as $value => $label)
                                 <option value="{{ $value }}">{{ $label }}</option>
                             @endforeach
@@ -78,7 +85,7 @@
                     {{-- Saved group --}}
                     <div x-show="targetType === 'group'" x-cloak>
                         <label class="label" for="bulk-group">Saved group</label>
-                        <select id="bulk-group" name="group_id" class="select">
+                        <select id="bulk-group" name="group_id" class="select" x-model="groupId" @change="schedulePreview(0)">
                             <option value="">Choose a group…</option>
                             @foreach ($groups as $group)
                                 <option value="{{ $group->id }}" @selected($initialGroup === $group->id)>
@@ -94,7 +101,7 @@
                     {{-- Manual selection --}}
                     <div x-show="targetType === 'manual'" x-cloak>
                         <label class="label" for="bulk-acs">Air conditioners</label>
-                        <select id="bulk-acs" name="ac_unit_ids[]" multiple size="10" class="select h-auto py-1.5 text-[12px]">
+                        <select id="bulk-acs" name="ac_unit_ids[]" multiple size="10" class="select h-auto py-1.5 text-[12px]" x-model="selectedIds" @change="schedulePreview(0)">
                             @foreach ($acs as $ac)
                                 <option value="{{ $ac->id }}" @selected(in_array($ac->id, $selectedIds, true))>
                                     {{ $ac->asset_code }} · {{ $ac->name }}{{ $ac->status !== 'active' ? ' ('.$ac->status.')' : '' }}
@@ -109,79 +116,74 @@
                         <div class="grid gap-3 sm:grid-cols-2">
                             <div>
                                 <label class="label" for="bulk-filter-q">Search</label>
-                                <input id="bulk-filter-q" type="search" name="filters[q]" value="{{ $filters['q'] }}" class="input" placeholder="Name or asset ID">
+                                <input id="bulk-filter-q" type="search" name="filters[q]" x-model="filters.q" @input="schedulePreview(250)" class="input" placeholder="Name or asset ID">
                             </div>
                             <div>
                                 <label class="label" for="bulk-filter-status">AC status</label>
-                                <select id="bulk-filter-status" name="filters[status]" class="select">
-                                    <option value="active" @selected($filters['status'] === 'active')>Active only</option>
-                                    <option value="" @selected($filters['status'] === '')>Any status</option>
-                                    <option value="inactive" @selected($filters['status'] === 'inactive')>Inactive only</option>
+                                <select id="bulk-filter-status" name="filters[status]" x-model="filters.status" @change="schedulePreview(0)" class="select">
+                                    <option value="active">Active only</option>
+                                    <option value="">Any status</option>
+                                    <option value="inactive">Inactive only</option>
                                 </select>
                             </div>
                             <div>
                                 <label class="label" for="bulk-filter-state">Reported state</label>
-                                <select id="bulk-filter-state" name="filters[state]" class="select">
+                                <select id="bulk-filter-state" name="filters[state]" x-model="filters.state" @change="schedulePreview(0)" class="select">
                                     <option value="">Any</option>
                                     @foreach (['on' => 'ON', 'off' => 'OFF', 'unknown' => 'Unknown', 'stale' => 'Stale'] as $value => $label)
-                                        <option value="{{ $value }}" @selected($filters['state'] === $value)>{{ $label }}</option>
+                                        <option value="{{ $value }}">{{ $label }}</option>
                                     @endforeach
                                 </select>
                             </div>
                             <div>
                                 <label class="label" for="bulk-filter-connectivity">Connectivity</label>
-                                <select id="bulk-filter-connectivity" name="filters[connectivity]" class="select">
+                                <select id="bulk-filter-connectivity" name="filters[connectivity]" x-model="filters.connectivity" @change="schedulePreview(0)" class="select">
                                     <option value="">Any</option>
                                     @foreach (['online' => 'Online', 'offline' => 'Offline', 'unknown' => 'Unknown'] as $value => $label)
-                                        <option value="{{ $value }}" @selected($filters['connectivity'] === $value)>{{ $label }}</option>
+                                        <option value="{{ $value }}">{{ $label }}</option>
                                     @endforeach
                                 </select>
                             </div>
                             <div>
                                 <label class="label" for="bulk-filter-site">Site</label>
-                                <select id="bulk-filter-site" name="filters[site_id]" class="select">
+                                <select id="bulk-filter-site" name="filters[site_id]" x-model="filters.site_id" @change="onSiteChange()" class="select">
                                     <option value="">Any site</option>
                                     @foreach ($sites as $site)
-                                        <option value="{{ $site->id }}" @selected((int) $filters['site_id'] === $site->id)>{{ $site->name }}</option>
+                                        <option value="{{ $site->id }}">{{ $site->name }}</option>
                                     @endforeach
                                 </select>
                             </div>
                             <div>
                                 <label class="label" for="bulk-filter-building">Building</label>
-                                <select id="bulk-filter-building" name="filters[building_id]" class="select">
+                                <select id="bulk-filter-building" name="filters[building_id]" x-model="filters.building_id" @change="onBuildingChange()" class="select">
                                     <option value="">Any building</option>
-                                    @foreach ($buildings as $building)
-                                        <option value="{{ $building->id }}" @selected((int) $filters['building_id'] === $building->id)>{{ $building->name }}</option>
-                                    @endforeach
+                                    <template x-for="b in filteredBuildings" :key="b.id">
+                                        <option :value="String(b.id)" x-text="b.name"></option>
+                                    </template>
                                 </select>
                             </div>
                             <div>
                                 <label class="label" for="bulk-filter-floor">Floor</label>
-                                <select id="bulk-filter-floor" name="filters[floor_id]" class="select">
+                                <select id="bulk-filter-floor" name="filters[floor_id]" x-model="filters.floor_id" @change="onFloorChange()" class="select">
                                     <option value="">Any floor</option>
-                                    @foreach ($floors as $floor)
-                                        <option value="{{ $floor->id }}" @selected((int) $filters['floor_id'] === $floor->id)>{{ $floor->name }}</option>
-                                    @endforeach
+                                    <template x-for="f in filteredFloors" :key="f.id">
+                                        <option :value="String(f.id)" x-text="f.name"></option>
+                                    </template>
                                 </select>
                             </div>
                             <div>
                                 <label class="label" for="bulk-filter-space">Space</label>
-                                <select id="bulk-filter-space" name="filters[space_id]" class="select">
+                                <select id="bulk-filter-space" name="filters[space_id]" x-model="filters.space_id" @change="schedulePreview(0)" class="select">
                                     <option value="">Any space</option>
-                                    @foreach ($spaces as $space)
-                                        <option value="{{ $space->id }}" @selected((int) $filters['space_id'] === $space->id)>{{ $space->name }}</option>
-                                    @endforeach
+                                    <template x-for="s in filteredSpaces" :key="s.id">
+                                        <option :value="String(s.id)" x-text="s.name"></option>
+                                    </template>
                                 </select>
                             </div>
                         </div>
-
-                        <div class="rounded-lg border border-blue-100 bg-blue-50/60 p-3">
-                            <p class="text-[12px] font-semibold text-ink">Current filter matches: {{ $previewCount }}{{ $previewTruncated ? '+' : '' }}</p>
-                            <p class="mt-0.5 text-[10.5px] text-muted">
-                                This is a preview only. The filter runs again at start time, so newly added ACs that match are included and removed ACs are not.
-                            </p>
-                        </div>
                     </div>
+
+                    @include('operations.partials._target-preview')
                 </div>
             </div>
         </div>

@@ -4,12 +4,19 @@ namespace App\Services;
 
 use App\Enums\ConnectivityStatus;
 use App\Enums\EventSource;
+use App\Enums\ExecutionItemStatus;
 use App\Enums\PolicyValue;
+use App\Models\AcGroup;
 use App\Models\AcUnit;
 use App\Models\Device;
+use App\Models\ExecutionAttempt;
+use App\Models\ExecutionItem;
+use App\Models\ExecutionRun;
 use App\Models\GeneratedReport;
 use App\Models\Organization;
+use App\Models\Schedule;
 use App\Models\User;
+use App\Models\Workflow;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
@@ -88,6 +95,13 @@ class ReportService
             'ac_history' => $this->stateHistory($organization, $from, $to, $filters, 'power_state'),
             'setpoint_history' => $this->stateHistory($organization, $from, $to, $filters, 'temperature_setpoint_c'),
             'device_connectivity' => $this->deviceConnectivity($organization),
+            'operations_runs' => $this->operationsRuns($organization, $from, $to, $tz),
+            'operations_groups' => $this->operationsGroups($organization, $tz),
+            'operations_workflows' => $this->operationsWorkflows($organization, $tz),
+            'operations_schedules' => $this->operationsSchedules($organization, $tz),
+            'operations_failed' => $this->operationsFailed($organization, $from, $to, $filters, $tz),
+            'operations_retries' => $this->operationsRetries($organization, $from, $to, $filters, $tz),
+            'operations_ac_history' => $this->operationsAcHistory($organization, $from, $to, $filters, $tz),
             default => throw new \InvalidArgumentException('Unsupported report type.'),
         };
 
@@ -263,6 +277,344 @@ class ReportService
                 ['label' => 'Devices', 'value' => count($rows)],
                 ['label' => 'Online', 'value' => collect($rows)->where('connectivity', ConnectivityStatus::Online->label())->count()],
                 ['label' => 'Offline', 'value' => collect($rows)->where('connectivity', ConnectivityStatus::Offline->label())->count()],
+            ],
+        ];
+    }
+
+    private function operationsRuns(Organization $organization, Carbon $from, Carbon $to, string $tz): array
+    {
+        $runs = ExecutionRun::query()
+            ->where('organization_id', $organization->id)
+            ->whereBetween('created_at', [$from->copy()->utc(), $to->copy()->utc()])
+            ->with(['creator'])
+            ->latest('id')
+            ->limit(500)
+            ->get();
+
+        $rows = $runs->map(function (ExecutionRun $run) use ($tz) {
+            $snapshot = is_array($run->config_snapshot) ? $run->config_snapshot : [];
+            $name = $run->isBulk()
+                ? (string) data_get($snapshot, 'action.name', 'Bulk action')
+                : (string) data_get($snapshot, 'workflow.name', 'Workflow');
+
+            return [
+                'run_uid' => substr($run->run_uid, 0, 8),
+                'created_at' => $run->created_at?->copy()->setTimezone($tz)->format('d M Y, H:i') ?? '—',
+                'type' => $run->isBulk() ? 'Bulk' : 'Workflow',
+                'name' => $name,
+                'source' => $run->sourceLabel(),
+                'status' => $run->status->label(),
+                'targets' => (string) $run->targets_total,
+                'confirmed' => (string) $run->count_confirmed,
+                'failed' => (string) $run->count_failed,
+                'expired' => (string) $run->count_expired,
+                'actor' => $run->creator?->name ?? 'Scheduler',
+            ];
+        })->all();
+
+        return [
+            'title' => 'Operations — Execution Runs Report',
+            'columns' => [
+                'run_uid' => 'Run',
+                'created_at' => 'Created',
+                'type' => 'Type',
+                'name' => 'Operation (Snapshot)',
+                'source' => 'Source',
+                'status' => 'Status',
+                'targets' => 'Targets',
+                'confirmed' => 'Confirmed',
+                'failed' => 'Failed',
+                'expired' => 'Expired',
+                'actor' => 'Started by',
+            ],
+            'rows' => $rows,
+            'summary' => [
+                ['label' => 'Runs in period', 'value' => $runs->count()],
+                ['label' => 'Total targets', 'value' => $runs->sum('targets_total')],
+                ['label' => 'Confirmed targets', 'value' => $runs->sum('count_confirmed')],
+                ['label' => 'Failed / Expired', 'value' => $runs->sum('count_failed') + $runs->sum('count_expired')],
+            ],
+        ];
+    }
+
+    private function operationsGroups(Organization $organization, string $tz): array
+    {
+        $groups = AcGroup::query()
+            ->where('organization_id', $organization->id)
+            ->withCount(['members', 'events'])
+            ->orderBy('name')
+            ->get();
+
+        $rows = $groups->map(fn (AcGroup $group) => [
+            'name' => $group->name,
+            'status' => $group->statusLabel(),
+            'members' => (string) $group->members_count,
+            'events' => (string) $group->events_count,
+            'description' => $group->description ?? '—',
+            'updated_at' => $group->updated_at?->copy()->setTimezone($tz)->format('d M Y, H:i') ?? '—',
+        ])->all();
+
+        return [
+            'title' => 'Operations — AC Groups Report',
+            'columns' => [
+                'name' => 'Group',
+                'status' => 'Status',
+                'members' => 'Current members',
+                'events' => 'History events',
+                'description' => 'Description',
+                'updated_at' => 'Last updated',
+            ],
+            'rows' => $rows,
+            'summary' => [
+                ['label' => 'Total groups', 'value' => $groups->count()],
+                ['label' => 'Active groups', 'value' => $groups->where('status', AcGroup::STATUS_ACTIVE)->count()],
+                ['label' => 'Total memberships', 'value' => $groups->sum('members_count')],
+            ],
+        ];
+    }
+
+    private function operationsWorkflows(Organization $organization, string $tz): array
+    {
+        $workflows = Workflow::query()
+            ->where('organization_id', $organization->id)
+            ->withCount(['steps', 'schedules'])
+            ->orderBy('name')
+            ->get();
+
+        $runCounts = ExecutionRun::query()
+            ->where('organization_id', $organization->id)
+            ->whereNotNull('workflow_id')
+            ->selectRaw('workflow_id, count(*) as total, max(created_at) as last_run')
+            ->groupBy('workflow_id')
+            ->get()
+            ->keyBy('workflow_id');
+
+        $rows = $workflows->map(function (Workflow $workflow) use ($runCounts, $tz) {
+            $stats = $runCounts->get($workflow->id);
+
+            return [
+                'name' => $workflow->name,
+                'version' => 'v'.$workflow->version,
+                'status' => $workflow->statusLabel(),
+                'steps' => (string) $workflow->steps_count,
+                'failure_policy' => $workflow->failurePolicy()->label(),
+                'schedules' => (string) $workflow->schedules_count,
+                'runs' => (string) ($stats?->total ?? 0),
+                'last_run' => $stats?->last_run ? Carbon::parse($stats->last_run)->setTimezone($tz)->format('d M Y, H:i') : 'Never',
+            ];
+        })->all();
+
+        return [
+            'title' => 'Operations — Workflows Report',
+            'columns' => [
+                'name' => 'Workflow',
+                'version' => 'Version',
+                'status' => 'Status',
+                'steps' => 'Steps',
+                'failure_policy' => 'Failure policy',
+                'schedules' => 'Schedules',
+                'runs' => 'Total runs',
+                'last_run' => 'Last run',
+            ],
+            'rows' => $rows,
+            'summary' => [
+                ['label' => 'Workflows', 'value' => $workflows->count()],
+                ['label' => 'Active workflows', 'value' => $workflows->where('status', Workflow::STATUS_ACTIVE)->count()],
+            ],
+        ];
+    }
+
+    private function operationsSchedules(Organization $organization, string $tz): array
+    {
+        $schedules = Schedule::query()
+            ->where('organization_id', $organization->id)
+            ->with(['actionDefinition', 'workflow'])
+            ->withCount('occurrences')
+            ->orderBy('name')
+            ->get();
+
+        $rows = $schedules->map(fn (Schedule $schedule) => [
+            'name' => $schedule->name,
+            'type' => $schedule->isActionSchedule() ? 'Bulk action' : 'Workflow',
+            'operation' => $schedule->isActionSchedule()
+                ? ($schedule->actionDefinition?->name ?? '—')
+                : ($schedule->workflow?->name ?? '—'),
+            'recurrence' => $schedule->recurrence()->label().' '.$schedule->time_of_day,
+            'timezone' => $schedule->timezone,
+            'status' => $schedule->statusLabel(),
+            'misfire' => $schedule->misfirePolicy()->label(),
+            'occurrences' => (string) $schedule->occurrences_count,
+            'next_run' => $schedule->next_run_at?->copy()->setTimezone($schedule->timezone ?: $tz)->format('d M Y, H:i') ?? '—',
+            'last_run' => $schedule->last_run_at?->copy()->setTimezone($tz)->format('d M Y, H:i') ?? 'Never',
+        ])->all();
+
+        return [
+            'title' => 'Operations — Schedules Report',
+            'columns' => [
+                'name' => 'Schedule',
+                'type' => 'Type',
+                'operation' => 'Operation',
+                'recurrence' => 'Recurrence',
+                'timezone' => 'Timezone',
+                'status' => 'Status',
+                'misfire' => 'Misfire policy',
+                'occurrences' => 'Occurrences',
+                'next_run' => 'Next run',
+                'last_run' => 'Last run',
+            ],
+            'rows' => $rows,
+            'summary' => [
+                ['label' => 'Schedules', 'value' => $schedules->count()],
+                ['label' => 'Active schedules', 'value' => $schedules->where('status', Schedule::STATUS_ACTIVE)->count()],
+            ],
+        ];
+    }
+
+    private function operationsFailed(Organization $organization, Carbon $from, Carbon $to, array $filters, string $tz): array
+    {
+        $items = ExecutionItem::query()
+            ->where('organization_id', $organization->id)
+            ->whereIn('status', [ExecutionItemStatus::Failed->value, ExecutionItemStatus::Expired->value])
+            ->whereBetween('updated_at', [$from->copy()->utc(), $to->copy()->utc()])
+            ->when(! empty($filters['ac_id']), fn ($q) => $q->where('ac_unit_id', (int) $filters['ac_id']))
+            ->with(['run', 'acUnit'])
+            ->latest('id')
+            ->limit(500)
+            ->get();
+
+        $rows = $items->map(function (ExecutionItem $item) use ($tz) {
+            $snap = is_array($item->target_snapshot) ? $item->target_snapshot : [];
+
+            return [
+                'time' => $item->updated_at?->copy()->setTimezone($tz)->format('d M Y, H:i') ?? '—',
+                'run' => $item->run ? substr($item->run->run_uid, 0, 8) : '—',
+                'ac' => $snap['asset_code'] ?? $item->acUnit?->asset_code ?? ('AC #'.$item->ac_unit_id),
+                'location' => $snap['location'] ?? '—',
+                'request' => $item->requestLabel(),
+                'status' => $item->status->label(),
+                'attempts' => (string) $item->attempt_count,
+                'code' => $item->failure_code ?? '—',
+                'reason' => $item->failure_message ?? '—',
+            ];
+        })->all();
+
+        return [
+            'title' => 'Operations — Failed & Expired Executions Report',
+            'columns' => [
+                'time' => 'Updated',
+                'run' => 'Run',
+                'ac' => 'AC (Snapshot)',
+                'location' => 'Location (Snapshot)',
+                'request' => 'Request',
+                'status' => 'Status',
+                'attempts' => 'Attempts',
+                'code' => 'Failure code',
+                'reason' => 'Message',
+            ],
+            'rows' => $rows,
+            'summary' => [
+                ['label' => 'Failed / Expired targets', 'value' => $items->count()],
+                ['label' => 'Failed', 'value' => $items->where('status', ExecutionItemStatus::Failed)->count()],
+                ['label' => 'Expired', 'value' => $items->where('status', ExecutionItemStatus::Expired)->count()],
+            ],
+        ];
+    }
+
+    private function operationsRetries(Organization $organization, Carbon $from, Carbon $to, array $filters, string $tz): array
+    {
+        $attempts = ExecutionAttempt::query()
+            ->where('organization_id', $organization->id)
+            ->where('attempt_no', '>', 1)
+            ->whereBetween('started_at', [$from->copy()->utc(), $to->copy()->utc()])
+            ->when(! empty($filters['ac_id']), fn ($q) => $q->whereHas('item', fn ($iq) => $iq->where('ac_unit_id', (int) $filters['ac_id'])))
+            ->with(['item.run', 'actor'])
+            ->latest('id')
+            ->limit(500)
+            ->get();
+
+        $rows = $attempts->map(function (ExecutionAttempt $attempt) use ($tz) {
+            $snap = is_array($attempt->item?->target_snapshot) ? $attempt->item->target_snapshot : [];
+
+            return [
+                'started_at' => $attempt->started_at?->copy()->setTimezone($tz)->format('d M Y, H:i:s') ?? '—',
+                'run' => $attempt->item?->run ? substr($attempt->item->run->run_uid, 0, 8) : '—',
+                'ac' => $snap['asset_code'] ?? ('AC #'.$attempt->item?->ac_unit_id),
+                'attempt_no' => '#'.$attempt->attempt_no,
+                'trigger' => str_replace('_', ' ', $attempt->trigger),
+                'actor' => $attempt->actor?->name ?? 'System',
+                'status' => ucfirst($attempt->status),
+                'reason' => $attempt->failure_message ?? '—',
+            ];
+        })->all();
+
+        return [
+            'title' => 'Operations — Retry History Report',
+            'columns' => [
+                'started_at' => 'Started',
+                'run' => 'Run',
+                'ac' => 'AC (Snapshot)',
+                'attempt_no' => 'Attempt',
+                'trigger' => 'Trigger',
+                'actor' => 'Actor',
+                'status' => 'Status',
+                'reason' => 'Failure note',
+            ],
+            'rows' => $rows,
+            'summary' => [
+                ['label' => 'Retry attempts', 'value' => $attempts->count()],
+                ['label' => 'Automatic retries', 'value' => $attempts->where('trigger', 'automatic_retry')->count()],
+                ['label' => 'Manual retries', 'value' => $attempts->where('trigger', 'manual_retry')->count()],
+            ],
+        ];
+    }
+
+    private function operationsAcHistory(Organization $organization, Carbon $from, Carbon $to, array $filters, string $tz): array
+    {
+        $items = ExecutionItem::query()
+            ->where('organization_id', $organization->id)
+            ->whereBetween('created_at', [$from->copy()->utc(), $to->copy()->utc()])
+            ->when(! empty($filters['ac_id']), fn ($q) => $q->where('ac_unit_id', (int) $filters['ac_id']))
+            ->with(['run', 'acUnit'])
+            ->latest('id')
+            ->limit(500)
+            ->get();
+
+        $rows = $items->map(function (ExecutionItem $item) use ($tz) {
+            $snap = is_array($item->target_snapshot) ? $item->target_snapshot : [];
+
+            return [
+                'created_at' => $item->created_at?->copy()->setTimezone($tz)->format('d M Y, H:i') ?? '—',
+                'ac' => $snap['asset_code'] ?? $item->acUnit?->asset_code ?? ('AC #'.$item->ac_unit_id),
+                'location' => $snap['location'] ?? '—',
+                'source' => $item->run?->sourceLabel() ?? '—',
+                'request' => $item->requestLabel(),
+                'status' => $item->status->label(),
+                'attempts' => (string) $item->attempt_count,
+                'delivered_at' => $item->delivered_at?->copy()->setTimezone($tz)->format('d M Y, H:i') ?? '—',
+                'confirmed_at' => $item->confirmed_at?->copy()->setTimezone($tz)->format('d M Y, H:i') ?? '—',
+                'failure' => $item->failure_message ?? '—',
+            ];
+        })->all();
+
+        return [
+            'title' => 'Operations — Per-AC Execution History Report',
+            'columns' => [
+                'created_at' => 'Executed',
+                'ac' => 'AC (Snapshot)',
+                'location' => 'Location (Snapshot)',
+                'source' => 'Source',
+                'request' => 'Action',
+                'status' => 'Status',
+                'attempts' => 'Attempts',
+                'delivered_at' => 'Delivered',
+                'confirmed_at' => 'Confirmed',
+                'failure' => 'Failure note',
+            ],
+            'rows' => $rows,
+            'summary' => [
+                ['label' => 'Execution items', 'value' => $items->count()],
+                ['label' => 'Confirmed', 'value' => $items->where('status', ExecutionItemStatus::Confirmed)->count()],
+                ['label' => 'Failed / Expired', 'value' => $items->whereIn('status', [ExecutionItemStatus::Failed, ExecutionItemStatus::Expired])->count()],
             ],
         ];
     }

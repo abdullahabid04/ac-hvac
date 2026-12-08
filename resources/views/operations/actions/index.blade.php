@@ -37,10 +37,11 @@
                             <tr>
                                 <th>Action</th>
                                 <th>Type</th>
+                                <th>Status</th>
                                 <th>Parameters</th>
-                                <th>Schedules</th>
+                                <th>Usage</th>
                                 <th>Updated</th>
-                                <th class="w-[150px]"></th>
+                                <th class="w-[220px]"></th>
                             </tr>
                         </thead>
                         <tbody>
@@ -53,6 +54,9 @@
                                         @endif
                                     </td>
                                     <td><span class="badge {{ $typeBadge($action->type()) }}">{{ $action->type()->label() }}</span></td>
+                                    <td>
+                                        <span class="badge {{ $action->isActive() ? 'badge-online' : 'badge-unknown' }}">{{ $action->statusLabel() }}</span>
+                                    </td>
                                     <td class="text-[11px]">
                                         @if ($action->type()->requiresSetpoint())
                                             {{ $action->parameters()['temperature_setpoint_c'] ?? '—' }}°C
@@ -60,10 +64,12 @@
                                             <span class="text-muted">—</span>
                                         @endif
                                     </td>
-                                    <td class="tabular-nums">{{ $action->schedules_count }}</td>
+                                    <td class="tabular-nums text-[10.5px] text-muted">
+                                        {{ $action->workflow_steps_count }} step(s) · {{ $action->schedules_count }} sched · {{ $action->runs_count }} run(s)
+                                    </td>
                                     <td class="whitespace-nowrap text-[11px] text-muted">{{ $action->updated_at?->copy()->setTimezone($tz)->format('d M Y') }}</td>
                                     <td>
-                                        <div class="flex items-center justify-end gap-1">
+                                        <div class="flex flex-wrap items-center justify-end gap-1">
                                             <button type="button" class="btn btn-ghost btn-sm"
                                                     @click="editing = @js([
                                                         'id' => $action->id,
@@ -74,6 +80,15 @@
                                                     ])">
                                                 Edit
                                             </button>
+                                            <form method="POST" action="{{ route('operations.actions.duplicate', $action) }}">
+                                                @csrf
+                                                <button type="submit" class="btn btn-ghost btn-sm">Duplicate</button>
+                                            </form>
+                                            <form method="POST" action="{{ route('operations.actions.status', $action) }}">
+                                                @csrf
+                                                <input type="hidden" name="status" value="{{ $action->isActive() ? \App\Models\ActionDefinition::STATUS_INACTIVE : \App\Models\ActionDefinition::STATUS_ACTIVE }}">
+                                                <button type="submit" class="btn btn-ghost btn-sm">{{ $action->isActive() ? 'Disable' : 'Enable' }}</button>
+                                            </form>
                                             <form method="POST" action="{{ route('operations.actions.destroy', $action) }}" onsubmit="return confirm('Delete this action? Schedules using it will keep their stored parameters.')">
                                                 @csrf
                                                 @method('DELETE')

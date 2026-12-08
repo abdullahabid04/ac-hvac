@@ -10,6 +10,7 @@ use App\Models\Device;
 use App\Services\AcStateProjectionService;
 use App\Services\DeviceEventIngestionService;
 use App\Services\DeviceHealthService;
+use App\Services\ExecutionService;
 use App\Services\RemotePolicyResolver;
 use App\Models\GlobalPollingSetting;
 use Illuminate\Http\Request;
@@ -22,6 +23,7 @@ class DeviceController extends ApiController
         private RemotePolicyResolver $policies,
         private AcStateProjectionService $projection,
         private DeviceHealthService $deviceHealth,
+        private ExecutionService $executions,
     ) {}
 
     public function heartbeat(Request $request)
@@ -94,6 +96,10 @@ class DeviceController extends ApiController
             $occurredAt,
             now(),
         );
+
+        // Reconcile any active bulk/workflow/scheduled execution items for this AC
+        // (marks delivered on heartbeat collection and confirmed on matching reported state).
+        $this->executions->reconcileFromUnifiedHeartbeat($ac, $device, $occurredAt);
 
         // Return the latest desired state from ac_units (dashboard-controlled),
         // not from pending commands. Dashboard writes desired state directly;

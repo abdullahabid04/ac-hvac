@@ -35,6 +35,7 @@
         $tabs = [
             'overview' => ['label' => 'Overview', 'icon' => 'dashboard'],
             'history' => ['label' => 'History', 'icon' => 'activity'],
+            'executions' => ['label' => 'Executions', 'icon' => 'sparkles'],
             'usage' => ['label' => 'Usage', 'icon' => 'analytics'],
             'settings' => ['label' => 'Settings', 'icon' => 'settings'],
         ];
@@ -1059,7 +1060,7 @@
                 </div>
             </div>
         </div>
-    <?php else: ?>
+    <?php elseif($tab === 'settings'): ?>
         <div class="mt-4 grid gap-4 xl:grid-cols-[1.05fr_0.95fr]">
             <div class="card overflow-hidden">
                 <div class="card-header">
@@ -1186,6 +1187,125 @@
                     </dl>
                 </div>
             </div>
+        </div>
+    <?php elseif($tab === 'executions'): ?>
+        <div class="mt-4 card overflow-hidden">
+            <div class="card-header">
+                <div>
+                    <h2 class="card-title">Bulk, Workflow & Scheduled Execution History</h2>
+                    <p class="card-subtitle">Automated and bulk operations targeting <?php echo e($ac->asset_code); ?></p>
+                </div>
+                <a href="<?php echo e(route('reports.index')); ?>" class="btn btn-secondary btn-sm"><?php if (isset($component)) { $__componentOriginalce262628e3a8d44dc38fd1f3965181bc = $component; } ?>
+<?php if (isset($attributes)) { $__attributesOriginalce262628e3a8d44dc38fd1f3965181bc = $attributes; } ?>
+<?php $component = Illuminate\View\AnonymousComponent::resolve(['view' => 'components.icon','data' => ['name' => 'reports','size' => 13]] + (isset($attributes) && $attributes instanceof Illuminate\View\ComponentAttributeBag ? $attributes->all() : [])); ?>
+<?php $component->withName('icon'); ?>
+<?php if ($component->shouldRender()): ?>
+<?php $__env->startComponent($component->resolveView(), $component->data()); ?>
+<?php if (isset($attributes) && $attributes instanceof Illuminate\View\ComponentAttributeBag): ?>
+<?php $attributes = $attributes->except(\Illuminate\View\AnonymousComponent::ignoredParameterNames()); ?>
+<?php endif; ?>
+<?php $component->withAttributes(['name' => 'reports','size' => 13]); ?>
+<?php echo $__env->renderComponent(); ?>
+<?php endif; ?>
+<?php if (isset($__attributesOriginalce262628e3a8d44dc38fd1f3965181bc)): ?>
+<?php $attributes = $__attributesOriginalce262628e3a8d44dc38fd1f3965181bc; ?>
+<?php unset($__attributesOriginalce262628e3a8d44dc38fd1f3965181bc); ?>
+<?php endif; ?>
+<?php if (isset($__componentOriginalce262628e3a8d44dc38fd1f3965181bc)): ?>
+<?php $component = $__componentOriginalce262628e3a8d44dc38fd1f3965181bc; ?>
+<?php unset($__componentOriginalce262628e3a8d44dc38fd1f3965181bc); ?>
+<?php endif; ?> Operations reports</a>
+            </div>
+
+            <?php if(($executionHistory ?? collect())->isEmpty()): ?>
+                <?php if (isset($component)) { $__componentOriginal074a021b9d42f490272b5eefda63257c = $component; } ?>
+<?php if (isset($attributes)) { $__attributesOriginal074a021b9d42f490272b5eefda63257c = $attributes; } ?>
+<?php $component = Illuminate\View\AnonymousComponent::resolve(['view' => 'components.empty-state','data' => ['icon' => 'sparkles','title' => 'No execution history yet','message' => 'When this AC is targeted by a bulk action, workflow or schedule, every attempt and outcome appears here.']] + (isset($attributes) && $attributes instanceof Illuminate\View\ComponentAttributeBag ? $attributes->all() : [])); ?>
+<?php $component->withName('empty-state'); ?>
+<?php if ($component->shouldRender()): ?>
+<?php $__env->startComponent($component->resolveView(), $component->data()); ?>
+<?php if (isset($attributes) && $attributes instanceof Illuminate\View\ComponentAttributeBag): ?>
+<?php $attributes = $attributes->except(\Illuminate\View\AnonymousComponent::ignoredParameterNames()); ?>
+<?php endif; ?>
+<?php $component->withAttributes(['icon' => 'sparkles','title' => 'No execution history yet','message' => 'When this AC is targeted by a bulk action, workflow or schedule, every attempt and outcome appears here.']); ?>
+<?php echo $__env->renderComponent(); ?>
+<?php endif; ?>
+<?php if (isset($__attributesOriginal074a021b9d42f490272b5eefda63257c)): ?>
+<?php $attributes = $__attributesOriginal074a021b9d42f490272b5eefda63257c; ?>
+<?php unset($__attributesOriginal074a021b9d42f490272b5eefda63257c); ?>
+<?php endif; ?>
+<?php if (isset($__componentOriginal074a021b9d42f490272b5eefda63257c)): ?>
+<?php $component = $__componentOriginal074a021b9d42f490272b5eefda63257c; ?>
+<?php unset($__componentOriginal074a021b9d42f490272b5eefda63257c); ?>
+<?php endif; ?>
+            <?php else: ?>
+                <div class="table-scroll">
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>Date & time</th>
+                                <th>Source</th>
+                                <th>Operation</th>
+                                <th>Status</th>
+                                <th>Attempts</th>
+                                <th>Delivery / Confirmation</th>
+                                <th>Failure / Retry note</th>
+                                <th class="w-[70px]"></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php $__currentLoopData = $executionHistory; $__env->addLoop($__currentLoopData); foreach($__currentLoopData as $execItem): $__env->incrementLoopIndices(); $loop = $__env->getLastLoop(); ?>
+                                <?php
+                                    $execRun = $execItem->run;
+                                    $execSnap = is_array($execRun?->config_snapshot) ? $execRun->config_snapshot : [];
+                                    $execOpName = $execRun?->isBulk()
+                                        ? (string) data_get($execSnap, 'action.name', $execItem->requestLabel())
+                                        : (string) data_get($execSnap, 'workflow.name', $execItem->requestLabel());
+                                ?>
+                                <tr>
+                                    <td class="whitespace-nowrap text-[11px] text-muted"><?php echo e(\App\Support\Format::datetime($execItem->created_at, $timezone)); ?></td>
+                                    <td class="text-[11px]">
+                                        <span class="font-medium text-ink"><?php echo e($execRun?->sourceLabel() ?? '—'); ?></span>
+                                        <?php if($execRun?->isWorkflow()): ?>
+                                            <span class="block text-[10px] text-muted">Workflow · step #<?php echo e($execItem->step_position); ?></span>
+                                        <?php elseif($execRun?->target()): ?>
+                                            <span class="block text-[10px] text-muted"><?php echo e($execRun->target()->label()); ?></span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td class="text-[11px]">
+                                        <span class="font-medium text-ink"><?php echo e($execOpName); ?></span>
+                                        <span class="block text-[10px] text-muted"><?php echo e($execItem->requestLabel()); ?></span>
+                                    </td>
+                                    <td><span class="badge <?php echo e($execItem->status->badgeClass()); ?>"><?php echo e($execItem->status->label()); ?></span></td>
+                                    <td class="tabular-nums text-[11px]"><?php echo e($execItem->attempt_count); ?></td>
+                                    <td class="whitespace-nowrap text-[10.5px] text-muted">
+                                        <?php if($execItem->confirmed_at): ?>
+                                            <span class="block font-medium text-blue-700">Confirmed <?php echo e($execItem->confirmed_at->copy()->setTimezone($timezone)->format('d M H:i')); ?></span>
+                                        <?php elseif($execItem->delivered_at): ?>
+                                            <span class="block">Delivered <?php echo e($execItem->delivered_at->copy()->setTimezone($timezone)->format('d M H:i')); ?></span>
+                                        <?php else: ?>
+                                            <span>Not yet delivered</span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td class="max-w-[220px] truncate text-[10.5px] text-danger" title="<?php echo e($execItem->failure_message); ?>">
+                                        <?php echo e($execItem->failure_message ?? '—'); ?>
+
+                                    </td>
+                                    <td>
+                                        <?php if($execRun): ?>
+                                            <a href="<?php echo e(route('operations.runs.show', $execRun)); ?>" class="btn btn-ghost btn-sm">Run</a>
+                                        <?php endif; ?>
+                                    </td>
+                                </tr>
+                            <?php endforeach; $__env->popLoop(); $loop = $__env->getLastLoop(); ?>
+                        </tbody>
+                    </table>
+                </div>
+
+                <?php if($executionHistory->hasPages()): ?>
+                    <div class="border-t border-divider px-4 py-3"><?php echo e($executionHistory->links()); ?></div>
+                <?php endif; ?>
+            <?php endif; ?>
         </div>
     <?php endif; ?>
 <?php $__env->stopSection(); ?>

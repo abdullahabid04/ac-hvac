@@ -85,4 +85,14 @@ class ActionDefinition extends Model
     {
         return $this->hasMany(Schedule::class);
     }
+
+    public function workflowSteps(): HasMany
+    {
+        return $this->hasMany(WorkflowStep::class);
+    }
+
+    public function runs(): HasMany
+    {
+        return $this->hasMany(ExecutionRun::class);
+    }
 }

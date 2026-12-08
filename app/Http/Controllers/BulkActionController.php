@@ -114,4 +114,96 @@ class BulkActionController extends Controller
             ->route('operations.runs.show', $run)
             ->with('success', "Bulk action started for {$run->targets_total} air conditioner(s).");
     }
+
+    /**
+     * Live AJAX target preview shared across Bulk Actions, Workflows and Schedules.
+     */
+    public function preview(Request $request)
+    {
+        $organization = $request->attributes->get('organization');
+        $this->authorize('viewAny', \App\Models\ExecutionRun::class);
+
+        $data = $request->validate([
+            'target_type' => ['required', Rule::in(array_column(TargetType::cases(), 'value'))],
+            'group_id' => ['nullable', 'integer'],
+            'ac_unit_ids' => ['nullable', 'array'],
+            'ac_unit_ids.*' => ['integer'],
+            'filters' => ['nullable', 'array'],
+        ]);
+
+        $targetType = TargetType::from($data['target_type']);
+
+        $targetConfig = match ($targetType) {
+            TargetType::Group => ['group_id' => (int) ($data['group_id'] ?? 0)],
+            TargetType::Manual => ['ac_unit_ids' => array_values(array_map('intval', $data['ac_unit_ids'] ?? []))],
+            TargetType::Filter => ['filters' => [
+                'q' => trim((string) ($data['filters']['q'] ?? '')),
+                'site_id' => (int) ($data['filters']['site_id'] ?? 0) ?: null,
+                'building_id' => (int) ($data['filters']['building_id'] ?? 0) ?: null,
+                'floor_id' => (int) ($data['filters']['floor_id'] ?? 0) ?: null,
+                'space_id' => (int) ($data['filters']['space_id'] ?? 0) ?: null,
+                'state' => (string) ($data['filters']['state'] ?? ''),
+                'connectivity' => (string) ($data['filters']['connectivity'] ?? ''),
+                'status' => (string) ($data['filters']['status'] ?? ''),
+            ]],
+        };
+
+        $resolution = $this->targets->resolve($organization, $targetType, $targetConfig);
+        $emptyReason = null;
+
+        if ($resolution->isEmpty()) {
+            if ($targetType === TargetType::Group) {
+                $groupId = (int) ($targetConfig['group_id'] ?? 0);
+                $group = $groupId > 0 ? AcGroup::where('organization_id', $organization->id)->find($groupId) : null;
+                if (! $group) {
+                    $emptyReason = 'Select an active AC group to preview its members.';
+                } elseif (! $group->isActive()) {
+                    $emptyReason = "Group \"{$group->name}\" is {$group->statusLabel()} and cannot be targeted.";
+                } else {
+                    $emptyReason = "Group \"{$group->name}\" currently has no AC members.";
+                }
+            } elseif ($targetType === TargetType::Manual) {
+                $emptyReason = 'Select one or more air conditioners to preview.';
+            } else {
+                $emptyReason = 'No air conditioners match the selected filters.';
+            }
+        }
+
+        $targets = $resolution->acUnits->take(50)->map(function (AcUnit $ac) {
+            $device = $ac->device();
+
+            return [
+                'id' => $ac->id,
+                'asset_code' => $ac->asset_code,
+                'name' => $ac->name,
+                'location' => $ac->locationLabel(),
+                'status' => $ac->status,
+                'power_state' => $ac->powerState()->label(),
+                'connectivity' => $ac->connectivity()->label(),
+                'connectivity_value' => $ac->connectivity()->value,
+                'has_device' => $device !== null,
+                'profile_validated' => (bool) $ac->irProfileVersion?->isValidated(),
+            ];
+        })->values()->all();
+
+        $inactiveCount = $resolution->acUnits->where('status', '!=', 'active')->count();
+        $unassignedCount = $resolution->acUnits->filter(fn (AcUnit $ac) => $ac->device() === null)->count();
+
+        return response()->json([
+            'target_type' => $targetType->value,
+            'target_label' => $targetType->label(),
+            'dynamic' => $targetType->isDynamic(),
+            'behavior_note' => $targetType->isDynamic()
+                ? 'Dynamic selection: re-evaluated fresh at execution start and snapshotted onto the run.'
+                : 'Fixed selection: these exact AC IDs are validated at execution start and snapshotted onto the run.',
+            'count' => $resolution->count(),
+            'matched' => $resolution->matched,
+            'truncated' => $resolution->truncated,
+            'ignored_ids' => $resolution->ignoredIds,
+            'excluded_inactive_count' => $inactiveCount,
+            'unassigned_device_count' => $unassignedCount,
+            'empty_reason' => $emptyReason,
+            'targets' => $targets,
+        ]);
+    }
 }

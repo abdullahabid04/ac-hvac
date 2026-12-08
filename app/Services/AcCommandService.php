@@ -86,7 +86,11 @@ class AcCommandService
             return $command;
         });
 
-        PublishAcCommand::dispatch($command->id);
+        if (config('hvac.operations.sync_publish', true) || config('queue.default') === 'sync') {
+            PublishAcCommand::dispatchSync($command->id);
+        } else {
+            PublishAcCommand::dispatch($command->id);
+        }
 
         if (config('hvac.simulator.auto_respond') && app()->environment('local')) {
             SimulateCommandLifecycle::dispatchAfterResponse($command->id);
@@ -131,21 +135,39 @@ class AcCommandService
      */
     private function supersedeConflicting(Organization $organization, AcUnit $ac, array $desiredState): void
     {
-        if (! isset($desiredState['power'])) {
+        $hasPower = isset($desiredState['power']);
+        $hasTemp = isset($desiredState['temperature_setpoint_c']);
+
+        if (! $hasPower && ! $hasTemp) {
             return;
         }
 
-        AcCommand::query()
+        $queued = AcCommand::query()
             ->where('organization_id', $organization->id)
             ->where('ac_unit_id', $ac->id)
             ->whereIn('status', [CommandStatus::Created->value, CommandStatus::Published->value])
             ->where('expires_at', '>', now())
-            ->update([
-                'status' => CommandStatus::Expired->value,
+            ->get();
+
+        foreach ($queued as $candidate) {
+            $candidateState = is_array($candidate->desired_state) ? $candidate->desired_state : [];
+            $conflictsPower = $hasPower && isset($candidateState['power']);
+            $conflictsTemp = $hasTemp && isset($candidateState['temperature_setpoint_c']);
+
+            // A new power command also supersedes queued commands for the same AC so
+            // obsolete intents are never replayed before the latest power state.
+            if (! $hasPower && ! $conflictsTemp && ! $conflictsPower) {
+                continue;
+            }
+
+            $candidate->update([
+                'status' => CommandStatus::Expired,
                 'failure_code' => 'superseded',
-                'failure_message' => 'A newer desired power state was requested before this command reached the device.',
-                'updated_at' => now(),
+                'failure_message' => $hasPower
+                    ? 'A newer desired power state was requested before this command reached the device.'
+                    : 'A newer desired temperature setpoint was requested before this command reached the device.',
             ]);
+        }
     }
 
     public function expireStaleCommands(): int

@@ -37,6 +37,7 @@
         $tabs = [
             'overview' => ['label' => 'Overview', 'icon' => 'dashboard'],
             'history' => ['label' => 'History', 'icon' => 'activity'],
+            'executions' => ['label' => 'Executions', 'icon' => 'sparkles'],
             'usage' => ['label' => 'Usage', 'icon' => 'analytics'],
             'settings' => ['label' => 'Settings', 'icon' => 'settings'],
         ];
@@ -500,7 +501,7 @@
                 </div>
             </div>
         </div>
-    @else
+    @elseif ($tab === 'settings')
         <div class="mt-4 grid gap-4 xl:grid-cols-[1.05fr_0.95fr]">
             <div class="card overflow-hidden">
                 <div class="card-header">
@@ -608,6 +609,86 @@
                     </dl>
                 </div>
             </div>
+        </div>
+    @elseif ($tab === 'executions')
+        <div class="mt-4 card overflow-hidden">
+            <div class="card-header">
+                <div>
+                    <h2 class="card-title">Bulk, Workflow & Scheduled Execution History</h2>
+                    <p class="card-subtitle">Automated and bulk operations targeting {{ $ac->asset_code }}</p>
+                </div>
+                <a href="{{ route('reports.index') }}" class="btn btn-secondary btn-sm"><x-icon name="reports" :size="13" /> Operations reports</a>
+            </div>
+
+            @if (($executionHistory ?? collect())->isEmpty())
+                <x-empty-state icon="sparkles" title="No execution history yet" message="When this AC is targeted by a bulk action, workflow or schedule, every attempt and outcome appears here." />
+            @else
+                <div class="table-scroll">
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>Date & time</th>
+                                <th>Source</th>
+                                <th>Operation</th>
+                                <th>Status</th>
+                                <th>Attempts</th>
+                                <th>Delivery / Confirmation</th>
+                                <th>Failure / Retry note</th>
+                                <th class="w-[70px]"></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach ($executionHistory as $execItem)
+                                @php
+                                    $execRun = $execItem->run;
+                                    $execSnap = is_array($execRun?->config_snapshot) ? $execRun->config_snapshot : [];
+                                    $execOpName = $execRun?->isBulk()
+                                        ? (string) data_get($execSnap, 'action.name', $execItem->requestLabel())
+                                        : (string) data_get($execSnap, 'workflow.name', $execItem->requestLabel());
+                                @endphp
+                                <tr>
+                                    <td class="whitespace-nowrap text-[11px] text-muted">{{ \App\Support\Format::datetime($execItem->created_at, $timezone) }}</td>
+                                    <td class="text-[11px]">
+                                        <span class="font-medium text-ink">{{ $execRun?->sourceLabel() ?? '—' }}</span>
+                                        @if ($execRun?->isWorkflow())
+                                            <span class="block text-[10px] text-muted">Workflow · step #{{ $execItem->step_position }}</span>
+                                        @elseif ($execRun?->target())
+                                            <span class="block text-[10px] text-muted">{{ $execRun->target()->label() }}</span>
+                                        @endif
+                                    </td>
+                                    <td class="text-[11px]">
+                                        <span class="font-medium text-ink">{{ $execOpName }}</span>
+                                        <span class="block text-[10px] text-muted">{{ $execItem->requestLabel() }}</span>
+                                    </td>
+                                    <td><span class="badge {{ $execItem->status->badgeClass() }}">{{ $execItem->status->label() }}</span></td>
+                                    <td class="tabular-nums text-[11px]">{{ $execItem->attempt_count }}</td>
+                                    <td class="whitespace-nowrap text-[10.5px] text-muted">
+                                        @if ($execItem->confirmed_at)
+                                            <span class="block font-medium text-blue-700">Confirmed {{ $execItem->confirmed_at->copy()->setTimezone($timezone)->format('d M H:i') }}</span>
+                                        @elseif ($execItem->delivered_at)
+                                            <span class="block">Delivered {{ $execItem->delivered_at->copy()->setTimezone($timezone)->format('d M H:i') }}</span>
+                                        @else
+                                            <span>Not yet delivered</span>
+                                        @endif
+                                    </td>
+                                    <td class="max-w-[220px] truncate text-[10.5px] text-danger" title="{{ $execItem->failure_message }}">
+                                        {{ $execItem->failure_message ?? '—' }}
+                                    </td>
+                                    <td>
+                                        @if ($execRun)
+                                            <a href="{{ route('operations.runs.show', $execRun) }}" class="btn btn-ghost btn-sm">Run</a>
+                                        @endif
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+
+                @if ($executionHistory->hasPages())
+                    <div class="border-t border-divider px-4 py-3">{{ $executionHistory->links() }}</div>
+                @endif
+            @endif
         </div>
     @endif
 @endsection

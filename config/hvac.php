@@ -43,6 +43,9 @@ return [
     | PHP worker or the database connection pool.
     */
     'operations' => [
+        // Publish commands synchronously on shared hosting so commands never stay stuck in Created
+        // when no persistent queue daemon is running.
+        'sync_publish' => (bool) env('HVAC_OPS_SYNC_PUBLISH', true),
         // Targets dispatched to the command pipeline per run tick.
         'batch_size' => (int) env('HVAC_OPS_BATCH_SIZE', 25),
         // Hard ceiling on a single run so one mistake cannot fan out forever.
@@ -70,6 +73,13 @@ return [
         'ac_history' => 'AC ON/OFF History Report',
         'setpoint_history' => 'Temperature Setpoint History Report',
         'device_connectivity' => 'Device Connectivity Report',
+        'operations_runs' => 'Operations — Execution Runs Report',
+        'operations_groups' => 'Operations — AC Groups Report',
+        'operations_workflows' => 'Operations — Workflows Report',
+        'operations_schedules' => 'Operations — Schedules Report',
+        'operations_failed' => 'Operations — Failed & Expired Executions Report',
+        'operations_retries' => 'Operations — Retry History Report',
+        'operations_ac_history' => 'Operations — Per-AC Execution History Report',
     ],
 
     'usage' => [

@@ -65,6 +65,7 @@ Route::middleware(['auth', 'organization'])->group(function () {
     */
     Route::prefix('operations')->name('operations.')->group(function () {
         Route::get('/', [OperationsController::class, 'index'])->name('index');
+        Route::post('/targets/preview', [BulkActionController::class, 'preview'])->name('targets.preview');
 
         Route::get('/groups', [AcGroupController::class, 'index'])->name('groups.index');
         Route::post('/groups', [AcGroupController::class, 'store'])->name('groups.store');
@@ -73,19 +74,26 @@ Route::middleware(['auth', 'organization'])->group(function () {
         Route::delete('/groups/{group}', [AcGroupController::class, 'destroy'])->name('groups.destroy');
         Route::post('/groups/{group}/status', [AcGroupController::class, 'updateStatus'])->name('groups.status');
         Route::post('/groups/{group}/members', [AcGroupController::class, 'addMembers'])->name('groups.members.store');
+        Route::post('/groups/{group}/members/remove', [AcGroupController::class, 'removeMembers'])->name('groups.members.remove-many');
         Route::delete('/groups/{group}/members/{ac}', [AcGroupController::class, 'removeMember'])->name('groups.members.destroy');
 
         Route::get('/actions', [ActionDefinitionController::class, 'index'])->name('actions.index');
         Route::post('/actions', [ActionDefinitionController::class, 'store'])->name('actions.store');
         Route::put('/actions/{action}', [ActionDefinitionController::class, 'update'])->name('actions.update');
+        Route::post('/actions/{action}/status', [ActionDefinitionController::class, 'updateStatus'])->name('actions.status');
+        Route::post('/actions/{action}/duplicate', [ActionDefinitionController::class, 'duplicate'])->name('actions.duplicate');
         Route::delete('/actions/{action}', [ActionDefinitionController::class, 'destroy'])->name('actions.destroy');
 
         Route::get('/workflows', [WorkflowController::class, 'index'])->name('workflows.index');
         Route::post('/workflows', [WorkflowController::class, 'store'])->name('workflows.store');
         Route::get('/workflows/{workflow}', [WorkflowController::class, 'show'])->name('workflows.show');
         Route::put('/workflows/{workflow}', [WorkflowController::class, 'update'])->name('workflows.update');
+        Route::post('/workflows/{workflow}/status', [WorkflowController::class, 'updateStatus'])->name('workflows.status');
+        Route::post('/workflows/{workflow}/duplicate', [WorkflowController::class, 'duplicate'])->name('workflows.duplicate');
         Route::delete('/workflows/{workflow}', [WorkflowController::class, 'destroy'])->name('workflows.destroy');
         Route::post('/workflows/{workflow}/steps', [WorkflowController::class, 'storeStep'])->name('workflows.steps.store');
+        Route::put('/workflows/{workflow}/steps/{step}', [WorkflowController::class, 'updateStep'])->name('workflows.steps.update');
+        Route::post('/workflows/{workflow}/steps/reorder', [WorkflowController::class, 'reorderSteps'])->name('workflows.steps.reorder');
         Route::delete('/workflows/{workflow}/steps/{step}', [WorkflowController::class, 'destroyStep'])->name('workflows.steps.destroy');
         Route::post('/workflows/{workflow}/run', [WorkflowController::class, 'run'])->name('workflows.run');
 

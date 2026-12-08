@@ -20,6 +20,13 @@
                     <x-icon name="power" :size="13" /> {{ $isActive ? 'Deactivate group' : 'Activate group' }}
                 </button>
             </form>
+            @if ($group->status !== \App\Models\AcGroup::STATUS_ARCHIVED)
+                <form method="POST" action="{{ route('operations.groups.status', $group) }}" onsubmit="return confirm('Archive this group? It will no longer be selectable for new runs.')">
+                    @csrf
+                    <input type="hidden" name="status" value="{{ \App\Models\AcGroup::STATUS_ARCHIVED }}">
+                    <button type="submit" class="btn btn-secondary btn-sm h-[34px]">Archive</button>
+                </form>
+            @endif
             <form method="POST" action="{{ route('operations.groups.destroy', $group) }}" onsubmit="return confirm('Delete this group? Existing runs and schedules keep their own snapshot.')">
                 @csrf
                 @method('DELETE')
@@ -39,41 +46,67 @@
                     <span class="badge {{ $isActive ? 'badge-online' : 'badge-unknown' }}">{{ $group->statusLabel() }}</span>
                 </div>
 
+                @if (! $isActive)
+                    <div class="mx-4 mt-3 rounded-lg border border-warning/40 bg-warning/5 px-3 py-2 text-[11px] text-ink">
+                        This group is currently <strong>{{ $group->statusLabel() }}</strong>. Activate it before targeting it in bulk runs, workflows or schedules.
+                    </div>
+                @endif
+
                 @if ($group->acUnits->isEmpty())
                     <x-empty-state icon="ac" title="This group has no members" message="Add air conditioners from the panel on the right. Empty groups cannot start a run." />
                 @else
-                    <div class="table-scroll">
-                        <table class="table">
-                            <thead>
-                                <tr>
-                                    <th>AC</th>
-                                    <th>Location</th>
-                                    <th>Reported</th>
-                                    <th>Connectivity</th>
-                                    <th class="w-[90px]"></th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach ($group->acUnits as $ac)
+                    <div x-data="{ selected: [] }">
+                        <div class="flex items-center justify-between border-b border-divider bg-surface-soft/50 px-4 py-2 text-[11px]" x-show="selected.length > 0" x-cloak>
+                            <span class="font-medium text-ink" x-text="selected.length + ' member(s) selected'"></span>
+                            <form method="POST" action="{{ route('operations.groups.members.remove-many', $group) }}">
+                                @csrf
+                                <template x-for="id in selected" :key="id">
+                                    <input type="hidden" name="ac_unit_ids[]" :value="id">
+                                </template>
+                                <button type="submit" class="btn btn-danger btn-sm">Remove selected</button>
+                            </form>
+                        </div>
+                        <div class="table-scroll">
+                            <table class="table">
+                                <thead>
                                     <tr>
-                                        <td>
-                                            <a href="{{ route('acs.show', $ac) }}" class="font-semibold text-ink hover:text-blue-700">{{ $ac->asset_code }}</a>
-                                            <span class="block text-[10px] text-muted">{{ $ac->name }}{{ $ac->status !== 'active' ? ' · '.$ac->status : '' }}</span>
-                                        </td>
-                                        <td class="max-w-[240px] truncate text-[11px]">{{ $ac->locationLabel() }}</td>
-                                        <td><x-status-badge :state="$ac->powerState()" /></td>
-                                        <td><x-connectivity-badge :status="$ac->connectivity()" /></td>
-                                        <td>
-                                            <form method="POST" action="{{ route('operations.groups.members.destroy', [$group, $ac]) }}">
-                                                @csrf
-                                                @method('DELETE')
-                                                <button type="submit" class="btn btn-ghost btn-sm text-danger">Remove</button>
-                                            </form>
-                                        </td>
+                                        <th class="w-[36px]">
+                                            <input type="checkbox" aria-label="Select all members"
+                                                   @change="selected = $event.target.checked ? @js($memberIds) : []"
+                                                   :checked="selected.length === {{ count($memberIds) }} && selected.length > 0">
+                                        </th>
+                                        <th>AC</th>
+                                        <th>Location</th>
+                                        <th>Reported</th>
+                                        <th>Connectivity</th>
+                                        <th class="w-[90px]"></th>
                                     </tr>
-                                @endforeach
-                            </tbody>
-                        </table>
+                                </thead>
+                                <tbody>
+                                    @foreach ($group->acUnits as $ac)
+                                        <tr>
+                                            <td>
+                                                <input type="checkbox" :value="{{ $ac->id }}" x-model.number="selected" aria-label="Select {{ $ac->asset_code }}">
+                                            </td>
+                                            <td>
+                                                <a href="{{ route('acs.show', $ac) }}" class="font-semibold text-ink hover:text-blue-700">{{ $ac->asset_code }}</a>
+                                                <span class="block text-[10px] text-muted">{{ $ac->name }}{{ $ac->status !== 'active' ? ' · '.$ac->status : '' }}</span>
+                                            </td>
+                                            <td class="max-w-[240px] truncate text-[11px]">{{ $ac->locationLabel() }}</td>
+                                            <td><x-status-badge :state="$ac->powerState()" /></td>
+                                            <td><x-connectivity-badge :status="$ac->connectivity()" /></td>
+                                            <td>
+                                                <form method="POST" action="{{ route('operations.groups.members.destroy', [$group, $ac]) }}">
+                                                    @csrf
+                                                    @method('DELETE')
+                                                    <button type="submit" class="btn btn-ghost btn-sm text-danger">Remove</button>
+                                                </form>
+                                            </td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
                 @endif
             </div>

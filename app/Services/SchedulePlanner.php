@@ -21,7 +21,7 @@ class SchedulePlanner
         [$hour, $minute] = $this->timeParts((string) ($schedule->time_of_day ?: '09:00'));
 
         $candidate = match ($schedule->recurrence()) {
-            ScheduleRecurrence::Once => $this->onceCandidate($schedule, $timezone, $hour, $minute),
+            ScheduleRecurrence::Once => $this->onceCandidate($schedule, $timezone, $hour, $minute, $from),
             ScheduleRecurrence::Daily => $this->dailyCandidate($from, $hour, $minute),
             ScheduleRecurrence::Weekly => $this->weeklyCandidate($from, $hour, $minute, (int) ($schedule->day_of_week ?? 0)),
             ScheduleRecurrence::Monthly => $this->monthlyCandidate($from, $hour, $minute, (int) ($schedule->day_of_month ?? 1)),
@@ -47,7 +47,7 @@ class SchedulePlanner
         return [min(23, max(0, $hour)), min(59, max(0, $minute))];
     }
 
-    private function onceCandidate(Schedule $schedule, string $timezone, int $hour, int $minute): ?Carbon
+    private function onceCandidate(Schedule $schedule, string $timezone, int $hour, int $minute, Carbon $from): ?Carbon
     {
         if (! $schedule->run_date) {
             return null;
@@ -63,7 +63,7 @@ class SchedulePlanner
             return null;
         }
 
-        return $candidate->isFuture() ? $candidate : null;
+        return $candidate->greaterThan($from) ? $candidate : null;
     }
 
     private function dailyCandidate(Carbon $from, int $hour, int $minute): Carbon

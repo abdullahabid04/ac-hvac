@@ -90,17 +90,26 @@ class AcGroupService
 
     public function setStatus(AcGroup $group, string $status, ?User $actor): AcGroup
     {
-        if (! in_array($status, [AcGroup::STATUS_ACTIVE, AcGroup::STATUS_INACTIVE], true)) {
+        if (! in_array($status, [AcGroup::STATUS_ACTIVE, AcGroup::STATUS_INACTIVE, AcGroup::STATUS_ARCHIVED], true)) {
             throw ValidationException::withMessages(['status' => 'Unsupported group status.']);
         }
 
         $before = ['status' => $group->status];
         $group->forceFill(['status' => $status, 'updated_by' => $actor?->id])->save();
 
-        $this->event(
-            $group,
+        $eventType = match ($status) {
+            AcGroup::STATUS_ACTIVE => 'group_activated',
+            AcGroup::STATUS_ARCHIVED => 'group_archived',
+            default => 'group_deactivated',
+        };
+
+        $this->event($group, $actor, $eventType, $before, ['status' => $status]);
+        $this->audit->record(
+            $group->organization,
             $actor,
-            $status === AcGroup::STATUS_ACTIVE ? 'group_activated' : 'group_deactivated',
+            $status === AcGroup::STATUS_ARCHIVED ? 'ac_group.archived' : 'ac_group.status_updated',
+            'ac_group',
+            $group->id,
             $before,
             ['status' => $status],
         );
@@ -164,6 +173,16 @@ class AcGroupService
             foreach ($insert as $row) {
                 $this->event($group, $actor, 'member_added', null, ['ac_unit_id' => $row['ac_unit_id']], $row['ac_unit_id']);
             }
+
+            $this->audit->record(
+                $group->organization,
+                $actor,
+                'ac_group.members_added',
+                'ac_group',
+                $group->id,
+                null,
+                ['ac_unit_ids' => array_column($insert, 'ac_unit_id')],
+            );
         }
 
         $group->forceFill(['updated_by' => $actor?->id])->save();
@@ -181,10 +200,60 @@ class AcGroupService
 
         if ($deleted) {
             $this->event($group, $actor, 'member_removed', ['ac_unit_id' => $acUnitId], null, $acUnitId);
+            $this->audit->record($group->organization, $actor, 'ac_group.member_removed', 'ac_group', $group->id, ['ac_unit_id' => $acUnitId], null);
             $group->forceFill(['updated_by' => $actor?->id])->save();
         }
 
         return (bool) $deleted;
+    }
+
+    /**
+     * Remove multiple members in a single operation.
+     *
+     * @param  array<int, int|string>  $acUnitIds
+     */
+    public function removeMembers(AcGroup $group, array $acUnitIds, ?User $actor): int
+    {
+        $ids = collect($acUnitIds)->map(fn ($id) => (int) $id)->filter()->unique()->values();
+
+        if ($ids->isEmpty()) {
+            return 0;
+        }
+
+        $existing = DB::table('ac_group_members')
+            ->where('ac_group_id', $group->id)
+            ->where('organization_id', $group->organization_id)
+            ->whereIn('ac_unit_id', $ids)
+            ->pluck('ac_unit_id')
+            ->all();
+
+        if ($existing === []) {
+            return 0;
+        }
+
+        DB::table('ac_group_members')
+            ->where('ac_group_id', $group->id)
+            ->where('organization_id', $group->organization_id)
+            ->whereIn('ac_unit_id', $existing)
+            ->delete();
+
+        foreach ($existing as $id) {
+            $this->event($group, $actor, 'member_removed', ['ac_unit_id' => (int) $id], null, (int) $id);
+        }
+
+        $this->audit->record(
+            $group->organization,
+            $actor,
+            'ac_group.members_removed',
+            'ac_group',
+            $group->id,
+            ['ac_unit_ids' => array_map('intval', $existing)],
+            null,
+        );
+
+        $group->forceFill(['updated_by' => $actor?->id])->save();
+
+        return count($existing);
     }
 
     /**

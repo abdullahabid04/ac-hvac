@@ -145,3 +145,4 @@ Artisan::command('hvac:process-executions {--limit=25} {--run=}', function (Exec
 
 Schedule::command('hvac:run-schedules')->everyMinute()->withoutOverlapping();
 Schedule::command('hvac:process-executions')->everyMinute()->withoutOverlapping();
+Schedule::command('queue:work --stop-when-empty --tries=3 --max-time=45')->everyMinute()->withoutOverlapping();

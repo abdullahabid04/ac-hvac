@@ -11,13 +11,28 @@
         $snapshot = is_array($run->config_snapshot) ? $run->config_snapshot : [];
         $actionSnapshot = is_array($snapshot['action'] ?? null) ? $snapshot['action'] : null;
         $workflowSnapshot = is_array($snapshot['workflow'] ?? null) ? $snapshot['workflow'] : null;
-        $awaiting = $run->count_pending + $run->count_awaiting_delivery + $run->count_awaiting_confirmation;
+        $awaiting = $run->count_pending + $run->count_awaiting_delivery + $run->count_delivered + $run->count_awaiting_confirmation;
     @endphp
 
-    <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-2"
+         x-data="{
+             autoRefresh: {{ $isTerminal ? 'false' : 'true' }},
+             init() {
+                 if (this.autoRefresh) {
+                     this.timer = setInterval(() => {
+                         if (this.autoRefresh && !document.hidden) window.location.reload();
+                     }, 10000);
+                 }
+             }
+         }">
         <a href="{{ route('operations.runs.index') }}" class="btn btn-ghost btn-sm h-[34px]"><x-icon name="arrow-left" :size="13" /> All runs</a>
 
         <div class="flex flex-wrap items-center gap-2">
+            @if (! $isTerminal)
+                <button type="button" class="btn btn-ghost btn-sm h-[34px]" @click="autoRefresh = !autoRefresh">
+                    <x-icon name="refresh" :size="13" /> <span x-text="autoRefresh ? 'Live refresh: ON' : 'Live refresh: Paused'"></span>
+                </button>
+            @endif
             <span class="badge {{ $run->status->badgeClass() }}">{{ $run->status->label() }}</span>
             @if (! $isTerminal)
                 <form method="POST" action="{{ route('operations.runs.cancel', $run) }}" onsubmit="return confirm('Cancel this run? Confirmed targets are left untouched.')">
@@ -109,9 +124,9 @@
                                         $stepLabel = $step
                                             ? (($step['type'] ?? 'action') === 'delay'
                                                 ? 'Wait '.($step['delay_seconds'] ?? 0).'s'
-                                                : ('Action #'.($step['action_definition_id'] ?? '—')))
+                                                : ($step['name'] ?: ($step['action_name'] ?? ($step['action_type'] ? \App\Enums\ActionType::tryFrom((string) $step['action_type'])?->label() : null) ?? 'Action')))
                                             : null;
-                                        $canRetry = ! $isTerminal && in_array($item->status, [\App\Enums\ExecutionItemStatus::Failed, \App\Enums\ExecutionItemStatus::Expired], true);
+                                        $canRetry = in_array($item->status, [\App\Enums\ExecutionItemStatus::Failed, \App\Enums\ExecutionItemStatus::Expired], true);
                                     @endphp
                                     <tr>
                                         <td>
@@ -135,15 +150,34 @@
                                         <td class="text-[10.5px]">
                                             @if ($item->device)
                                                 <span class="block max-w-[130px] truncate">{{ $item->device->name ?? 'Device #'.$item->device->id }}</span>
+                                                <div class="mt-0.5 flex items-center gap-1.5">
+                                                    <x-connectivity-badge :status="$item->device->connectivity()" />
+                                                </div>
                                                 <span class="block text-muted">{{ $item->command?->status?->label() ?? 'No command' }}</span>
                                             @else
                                                 <span class="text-muted">No device bound</span>
                                             @endif
                                         </td>
                                         <td class="tabular-nums text-[11px]">
-                                            {{ $item->attempt_count }}
+                                            <span class="font-semibold">{{ $item->attempt_count }}</span>
                                             @if ($item->next_retry_at)
-                                                <span class="block text-[10px] text-muted">retry {{ $item->next_retry_at->copy()->setTimezone($tz)->format('H:i') }}</span>
+                                                <span class="block text-[10px] text-muted">next retry {{ $item->next_retry_at->copy()->setTimezone($tz)->format('H:i:s') }}</span>
+                                            @endif
+                                            @if ($item->attempts->isNotEmpty())
+                                                <details class="mt-1">
+                                                    <summary class="cursor-pointer text-[10px] font-semibold text-blue-700">History ({{ $item->attempts->count() }})</summary>
+                                                    <ul class="mt-1 space-y-1 text-[10px] text-muted">
+                                                        @foreach ($item->attempts as $attempt)
+                                                            <li class="rounded border border-divider bg-surface-soft px-1.5 py-1">
+                                                                <span class="font-semibold text-ink">#{{ $attempt->attempt_no }} · {{ str_replace('_', ' ', $attempt->trigger) }}</span>
+                                                                <span class="block">{{ ucfirst($attempt->status) }} · {{ $attempt->started_at?->copy()->setTimezone($tz)->format('d M H:i:s') }}</span>
+                                                                @if ($attempt->failure_message)
+                                                                    <span class="block text-danger">{{ $attempt->failure_message }}</span>
+                                                                @endif
+                                                            </li>
+                                                        @endforeach
+                                                    </ul>
+                                                </details>
                                             @endif
                                         </td>
                                         <td class="whitespace-nowrap text-[10.5px] text-muted">
@@ -159,7 +193,7 @@
                                                 @if ($canRetry)
                                                     <form method="POST" action="{{ route('operations.runs.items.retry', [$run, $item]) }}">
                                                         @csrf
-                                                        <button type="submit" class="btn btn-ghost btn-sm">Retry</button>
+                                                        <button type="submit" class="btn btn-secondary btn-sm">Retry</button>
                                                     </form>
                                                 @endif
                                                 @if ($item->failure_code)
@@ -301,7 +335,7 @@
                                     <span class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-blue-50 text-[9px] font-bold text-blue-700">{{ $position }}</span>
                                     <span class="min-w-0">
                                         <span class="block truncate font-medium text-ink">
-                                            {{ ($step['type'] ?? 'action') === 'delay' ? 'Wait '.($step['delay_seconds'] ?? 0).'s' : 'Action #'.($step['action_definition_id'] ?? '—') }}
+                                            {{ ($step['type'] ?? 'action') === 'delay' ? 'Wait '.($step['delay_seconds'] ?? 0).'s' : ($step['name'] ?: ($step['action_name'] ?? (\App\Enums\ActionType::tryFrom((string) ($step['action_type'] ?? ''))?->label() ?? 'Action'))) }}
                                         </span>
                                         @if (($step['type'] ?? 'action') !== 'delay')
                                             <span class="block text-muted">target: {{ $step['target_type'] ?? '—' }}</span>

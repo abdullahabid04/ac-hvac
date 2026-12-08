@@ -87,6 +87,8 @@ class ScheduleService
             throw ValidationException::withMessages(['status' => 'Unsupported schedule status.']);
         }
 
+        $before = ['status' => $schedule->status, 'next_run_at' => $schedule->next_run_at?->toIso8601String()];
+
         $schedule->forceFill([
             'status' => $status,
             'updated_by' => $actor?->id,
@@ -97,7 +99,58 @@ class ScheduleService
                 : null,
         ])->save();
 
+        $this->audit->record(
+            $schedule->organization,
+            $actor,
+            $status === Schedule::STATUS_ACTIVE ? 'schedule.enabled' : 'schedule.disabled',
+            'schedule',
+            $schedule->id,
+            $before,
+            ['status' => $schedule->status, 'next_run_at' => $schedule->next_run_at?->toIso8601String()],
+        );
+
         return $schedule;
+    }
+
+    /**
+     * Recalculate active schedules when an organization changes its timezone.
+     */
+    public function recalculateForOrganizationTimezone(Organization $organization, string $oldTimezone, string $newTimezone, ?User $actor = null): int
+    {
+        if ($oldTimezone === $newTimezone || ! in_array($newTimezone, timezone_identifiers_list(), true)) {
+            return 0;
+        }
+
+        $schedules = Schedule::query()
+            ->where('organization_id', $organization->id)
+            ->where('status', Schedule::STATUS_ACTIVE)
+            ->where(function ($query) use ($oldTimezone) {
+                $query->where('timezone', $oldTimezone)->orWhereNull('timezone');
+            })
+            ->get();
+
+        $updated = 0;
+
+        foreach ($schedules as $schedule) {
+            $before = ['timezone' => $schedule->timezone, 'next_run_at' => $schedule->next_run_at?->toIso8601String()];
+            $schedule->timezone = $newTimezone;
+            $schedule->next_run_at = $this->planner->nextRunAfter($schedule);
+            $schedule->updated_by = $actor?->id;
+            $schedule->save();
+
+            $this->audit->record(
+                $organization,
+                $actor,
+                'schedule.timezone_recalculated',
+                'schedule',
+                $schedule->id,
+                $before,
+                ['timezone' => $schedule->timezone, 'next_run_at' => $schedule->next_run_at?->toIso8601String()],
+            );
+            $updated++;
+        }
+
+        return $updated;
     }
 
     public function delete(Schedule $schedule, ?User $actor): void
@@ -196,20 +249,35 @@ class ScheduleService
                 return ['outcome' => 'skipped', 'run' => $existing->run, 'occurrence' => $existing];
             }
 
-            $grace = (int) ($locked->misfire_grace_minutes ?? 60);
-            $lateMinutes = (int) $scheduledFor->diffInMinutes(now());
-            $isLate = $lateMinutes > $grace;
+            $grace = max(0, (int) ($locked->misfire_grace_minutes ?? 60));
+            $nowUtc = now()->utc();
+            $lateMinutes = $scheduledFor->lt($nowUtc) ? (int) $scheduledFor->diffInMinutes($nowUtc) : 0;
+            $isMissed = ! $manual && $lateMinutes >= 1;
+            $isOutsideWindow = ! $manual && $lateMinutes > $grace;
 
-            if ($isLate && $locked->misfirePolicy()->value === 'skip') {
-                $occurrence = $this->occurrence($locked, $key, $scheduledFor, 'missed', sprintf('Missed by %d minutes; policy skipped it.', $lateMinutes));
+            if ($isMissed && $locked->misfirePolicy()->value === 'skip') {
+                $note = sprintf('Missed by %d minute(s); misfire policy skipped it.', $lateMinutes);
+                $occurrence = $this->occurrence($locked, $key, $scheduledFor, 'missed', $note);
                 $this->advance($locked, $scheduledFor);
+                $this->audit->record($locked->organization, null, 'schedule.misfired', 'schedule', $locked->id, null, [
+                    'occurrence_key' => $key,
+                    'policy' => 'skip',
+                    'late_minutes' => $lateMinutes,
+                ]);
 
                 return ['outcome' => 'skipped', 'run' => null, 'occurrence' => $occurrence];
             }
 
-            if ($isLate && $locked->misfirePolicy()->value === 'within_window') {
-                $occurrence = $this->occurrence($locked, $key, $scheduledFor, 'missed', 'Outside the allowed lateness window.');
+            if ($isOutsideWindow && $locked->misfirePolicy()->value === 'within_window') {
+                $note = sprintf('Missed by %d minute(s), outside the %d-minute grace window.', $lateMinutes, $grace);
+                $occurrence = $this->occurrence($locked, $key, $scheduledFor, 'missed', $note);
                 $this->advance($locked, $scheduledFor);
+                $this->audit->record($locked->organization, null, 'schedule.misfired', 'schedule', $locked->id, null, [
+                    'occurrence_key' => $key,
+                    'policy' => 'within_window',
+                    'late_minutes' => $lateMinutes,
+                    'grace_minutes' => $grace,
+                ]);
 
                 return ['outcome' => 'skipped', 'run' => null, 'occurrence' => $occurrence];
             }
@@ -217,11 +285,14 @@ class ScheduleService
             if (! $manual && $locked->overlap_policy === 'skip' && $this->hasActiveRun($locked)) {
                 $occurrence = $this->occurrence($locked, $key, $scheduledFor, 'skipped_overlap', 'The previous run for this schedule is still active.');
                 $this->advance($locked, $scheduledFor);
+                $this->audit->record($locked->organization, null, 'schedule.skipped_overlap', 'schedule', $locked->id, null, [
+                    'occurrence_key' => $key,
+                ]);
 
                 return ['outcome' => 'skipped', 'run' => null, 'occurrence' => $occurrence];
             }
 
-            $occurrence = $this->occurrence($locked, $key, $scheduledFor, 'pending', $isLate ? "Started late by {$lateMinutes} minutes." : null);
+            $occurrence = $this->occurrence($locked, $key, $scheduledFor, 'pending', $isMissed ? "Started late by {$lateMinutes} minute(s)." : null);
 
             try {
                 $run = $locked->isActionSchedule()
@@ -313,9 +384,16 @@ class ScheduleService
 
     private function advance(Schedule $schedule, Carbon $scheduledFor, ?ExecutionRun $run = null): void
     {
+        // Always advance from max($scheduledFor, now()) so scheduler downtime never
+        // triggers a burst of historical catch-up executions on consecutive cron ticks.
+        $nowUtc = now()->utc();
+        $anchor = $scheduledFor->greaterThan($nowUtc)
+            ? $scheduledFor->copy()->addSecond()
+            : $nowUtc->copy()->addSecond();
+
         $next = $schedule->recurrence() === ScheduleRecurrence::Once
             ? null
-            : $this->planner->nextRunAfter($schedule, $scheduledFor->copy()->addSecond());
+            : $this->planner->nextRunAfter($schedule, $anchor);
 
         if ($schedule->recurrence() === ScheduleRecurrence::Once) {
             $schedule->status = Schedule::STATUS_DISABLED;
@@ -410,6 +488,11 @@ class ScheduleService
         if ($schedule->recurrence() === ScheduleRecurrence::Once) {
             if (! $schedule->run_date) {
                 $errors['run_date'] = 'Choose the date for a one-time schedule.';
+            } elseif (in_array($schedule->timezone, timezone_identifiers_list(), true)) {
+                $next = $this->planner->nextRunAfter($schedule);
+                if (! $next) {
+                    $errors['run_date'] = 'The chosen date and time are already in the past for this timezone.';
+                }
             } elseif ($schedule->run_date->copy()->endOfDay()->isPast()) {
                 $errors['run_date'] = 'The chosen date is already in the past.';
             }

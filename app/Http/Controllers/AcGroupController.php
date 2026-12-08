@@ -105,12 +105,12 @@ class AcGroupController extends Controller
         $this->authorize('update', $group);
 
         $data = $request->validate([
-            'status' => ['required', 'in:active,inactive'],
+            'status' => ['required', 'in:active,inactive,archived'],
         ]);
 
         $this->groups->setStatus($group, $data['status'], $request->user());
 
-        return back()->with('success', 'Group status updated.');
+        return back()->with('success', 'Group status updated to '.$group->fresh()->statusLabel().'.');
     }
 
     public function addMembers(Request $request, AcGroup $group)
@@ -143,6 +143,20 @@ class AcGroupController extends Controller
         $removed = $this->groups->removeMember($group, $ac->id, $request->user());
 
         return back()->with('success', $removed ? 'Air conditioner removed from the group.' : 'That AC was not a member of this group.');
+    }
+
+    public function removeMembers(Request $request, AcGroup $group)
+    {
+        $this->authorize('update', $group);
+
+        $data = $request->validate([
+            'ac_unit_ids' => ['required', 'array', 'min:1'],
+            'ac_unit_ids.*' => ['integer'],
+        ]);
+
+        $removed = $this->groups->removeMembers($group, $data['ac_unit_ids'], $request->user());
+
+        return back()->with('success', "{$removed} air conditioner(s) removed from the group.");
     }
 
     /**

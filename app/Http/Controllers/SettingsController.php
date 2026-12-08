@@ -15,6 +15,7 @@ use App\Models\RemotePolicy;
 use App\Services\ActivityService;
 use App\Services\AuditService;
 use App\Services\RemotePolicyResolver;
+use App\Services\ScheduleService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 
@@ -24,6 +25,7 @@ class SettingsController extends Controller
         private RemotePolicyResolver $policies,
         private AuditService $audit,
         private ActivityService $activity,
+        private ScheduleService $schedules,
     ) {}
 
     public function index(Request $request)
@@ -67,10 +69,22 @@ class SettingsController extends Controller
 
         $organization->update($request->validated());
 
+        $oldTz = (string) ($before['timezone'] ?? 'UTC');
+        $newTz = (string) ($organization->timezone ?? 'UTC');
+        $recalculated = 0;
+
+        if ($oldTz !== $newTz) {
+            $recalculated = $this->schedules->recalculateForOrganizationTimezone($organization, $oldTz, $newTz, $request->user());
+        }
+
         $this->audit->record($organization, $request->user(), 'organization.updated', 'organization', $organization->id, $before, $organization->fresh()->only(array_keys($before)), $request);
         $this->activity->record($organization, null, 'system', 'settings_updated', 'Organization information updated.', 'success', $request->user());
 
-        return back()->with('success', 'Organization information saved.');
+        $message = $recalculated > 0
+            ? "Organization information saved. {$recalculated} active schedule(s) recalculated for {$newTz}."
+            : 'Organization information saved.';
+
+        return back()->with('success', $message);
     }
 
     public function updateProfile(UpdateProfileRequest $request)

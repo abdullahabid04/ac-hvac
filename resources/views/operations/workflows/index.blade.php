@@ -31,24 +31,31 @@
                         <thead>
                             <tr>
                                 <th>Workflow</th>
+                                <th>Status</th>
                                 <th>Steps</th>
                                 <th>Failure policy</th>
-                                <th>Completion</th>
-                                <th>Schedules</th>
+                                <th>Last run</th>
                                 <th class="w-[90px]"></th>
                             </tr>
                         </thead>
                         <tbody>
                             @foreach ($workflows as $workflow)
+                                @php $lastRun = ($latestRuns ?? collect())->get($workflow->id); @endphp
                                 <tr>
                                     <td>
                                         <a href="{{ route('operations.workflows.show', $workflow) }}" class="font-semibold text-ink hover:text-blue-700">{{ $workflow->name }}</a>
-                                        <span class="block text-[10px] text-muted">v{{ $workflow->version }} · updated {{ $workflow->updated_at?->copy()->setTimezone($tz)->format('d M Y') }}</span>
+                                        <span class="block text-[10px] text-muted">v{{ $workflow->version }} · {{ $workflow->schedules_count }} schedule(s)</span>
                                     </td>
+                                    <td><span class="badge {{ $workflow->isActive() ? 'badge-online' : 'badge-unknown' }}">{{ $workflow->statusLabel() }}</span></td>
                                     <td class="tabular-nums">{{ $workflow->steps_count }}</td>
                                     <td class="text-[11px]">{{ $workflow->failurePolicy()->label() }}</td>
-                                    <td class="text-[11px]">{{ $workflow->stepCompletion()->label() }}</td>
-                                    <td class="tabular-nums">{{ $workflow->schedules_count }}</td>
+                                    <td class="text-[11px]">
+                                        @if ($lastRun)
+                                            <a href="{{ route('operations.runs.show', $lastRun) }}" class="badge {{ $lastRun->status->badgeClass() }}">{{ $lastRun->status->label() }}</a>
+                                        @else
+                                            <span class="text-muted">Never run</span>
+                                        @endif
+                                    </td>
                                     <td>
                                         <a href="{{ route('operations.workflows.show', $workflow) }}" class="btn btn-ghost btn-sm">Open <x-icon name="chevron-right" :size="12" /></a>
                                     </td>

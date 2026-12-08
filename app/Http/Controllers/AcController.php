@@ -151,7 +151,7 @@ class AcController extends Controller
         $this->authorize('view', $ac);
         $organization = $request->attributes->get('organization');
         $tz = $organization->timezone ?: 'UTC';
-        $tab = in_array($request->query('tab'), ['overview', 'history', 'usage', 'settings'], true)
+        $tab = in_array($request->query('tab'), ['overview', 'history', 'executions', 'usage', 'settings'], true)
             ? $request->query('tab')
             : 'overview';
 
@@ -188,12 +188,21 @@ class AcController extends Controller
             ->orderBy('name')
             ->get();
 
+        $executionHistory = \App\Models\ExecutionItem::query()
+            ->where('organization_id', $organization->id)
+            ->where('ac_unit_id', $ac->id)
+            ->with(['run.actionDefinition', 'run.workflow', 'run.schedule', 'attempts'])
+            ->latest('id')
+            ->paginate(20, ['*'], 'exec_page')
+            ->withQueryString();
+
         return view('acs.show', [
             'organization' => $organization,
             'ac' => $ac,
             'tab' => $tab,
             'timezone' => $tz,
             'today' => $today,
+            'executionHistory' => $executionHistory,
             'usage' => [
                 'today' => $todayTotals,
                 'week' => $weekTotals,

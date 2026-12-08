@@ -6,9 +6,14 @@ use App\Enums\MisfirePolicy;
 use App\Enums\ScheduleRecurrence;
 use App\Enums\TargetType;
 use App\Models\AcGroup;
+use App\Models\AcUnit;
 use App\Models\ActionDefinition;
+use App\Models\Building;
 use App\Models\ExecutionRun;
+use App\Models\Floor;
 use App\Models\Schedule;
+use App\Models\Site;
+use App\Models\Space;
 use App\Models\Workflow;
 use App\Services\SchedulePlanner;
 use App\Services\ScheduleService;
@@ -43,6 +48,11 @@ class ScheduleController extends Controller
             'actions' => ActionDefinition::where('organization_id', $organization->id)->active()->orderBy('name')->get(),
             'workflows' => Workflow::where('organization_id', $organization->id)->active()->orderBy('name')->get(),
             'groups' => AcGroup::where('organization_id', $organization->id)->active()->orderBy('name')->get(),
+            'acs' => AcUnit::where('organization_id', $organization->id)->orderBy('asset_code')->get(['id', 'name', 'asset_code']),
+            'sites' => Site::where('organization_id', $organization->id)->orderBy('name')->get(),
+            'buildings' => Building::where('organization_id', $organization->id)->orderBy('name')->get(),
+            'floors' => Floor::where('organization_id', $organization->id)->orderBy('name')->get(),
+            'spaces' => Space::where('organization_id', $organization->id)->orderBy('name')->get(),
             'targetTypes' => TargetType::options(),
             'recurrences' => ScheduleRecurrence::options(),
             'misfirePolicies' => MisfirePolicy::options(),
@@ -74,14 +84,28 @@ class ScheduleController extends Controller
         $occurrences = $schedule->occurrences()->with('run')->paginate(25, ['*'], 'occurrences');
         $runs = $schedule->runs()->paginate(15, ['*'], 'runs');
 
+        $targetGroupName = null;
+        if ($schedule->target() === TargetType::Group) {
+            $groupId = (int) ($schedule->targetConfig()['group_id'] ?? 0);
+            $targetGroupName = $groupId > 0
+                ? AcGroup::where('organization_id', $organization->id)->whereKey($groupId)->value('name')
+                : null;
+        }
+
         return view('operations.schedules.show', [
             'organization' => $organization,
             'schedule' => $schedule,
+            'targetGroupName' => $targetGroupName,
             'occurrences' => $occurrences,
             'runs' => $runs,
             'actions' => ActionDefinition::where('organization_id', $organization->id)->active()->orderBy('name')->get(),
             'workflows' => Workflow::where('organization_id', $organization->id)->active()->orderBy('name')->get(),
             'groups' => AcGroup::where('organization_id', $organization->id)->active()->orderBy('name')->get(),
+            'acs' => AcUnit::where('organization_id', $organization->id)->orderBy('asset_code')->get(['id', 'name', 'asset_code']),
+            'sites' => Site::where('organization_id', $organization->id)->orderBy('name')->get(),
+            'buildings' => Building::where('organization_id', $organization->id)->orderBy('name')->get(),
+            'floors' => Floor::where('organization_id', $organization->id)->orderBy('name')->get(),
+            'spaces' => Space::where('organization_id', $organization->id)->orderBy('name')->get(),
             'targetTypes' => TargetType::options(),
             'recurrences' => ScheduleRecurrence::options(),
             'misfirePolicies' => MisfirePolicy::options(),

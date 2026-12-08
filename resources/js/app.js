@@ -530,6 +530,128 @@ document.addEventListener('alpine:init', () => {
             return this._tableUrl;
         },
     }));
+
+    Alpine.data('operationsTargetPreview', (initial = {}) => ({
+        previewUrl: initial.previewUrl || '/operations/targets/preview',
+        targetType: initial.targetType || 'group',
+        stepType: initial.stepType || 'action',
+        runType: initial.runType || 'action',
+        recurrence: initial.recurrence || 'once',
+        actionType: initial.actionType || 'turn_on',
+        groupId: initial.groupId ? String(initial.groupId) : '',
+        selectedIds: Array.isArray(initial.selectedIds) ? initial.selectedIds.map(String) : [],
+        filters: {
+            q: initial.filters?.q || '',
+            status: initial.filters?.status ?? 'active',
+            state: initial.filters?.state || '',
+            connectivity: initial.filters?.connectivity || '',
+            site_id: initial.filters?.site_id ? String(initial.filters.site_id) : '',
+            building_id: initial.filters?.building_id ? String(initial.filters.building_id) : '',
+            floor_id: initial.filters?.floor_id ? String(initial.filters.floor_id) : '',
+            space_id: initial.filters?.space_id ? String(initial.filters.space_id) : '',
+        },
+        allBuildings: initial.buildings || [],
+        allFloors: initial.floors || [],
+        allSpaces: initial.spaces || [],
+        preview: null,
+        previewLoading: false,
+        previewError: null,
+        _previewTimer: null,
+
+        init() {
+            this.schedulePreview();
+        },
+
+        get filteredBuildings() {
+            if (!this.filters.site_id) return this.allBuildings;
+            return this.allBuildings.filter((b) => String(b.site_id) === String(this.filters.site_id));
+        },
+
+        get filteredFloors() {
+            if (this.filters.building_id) {
+                return this.allFloors.filter((f) => String(f.building_id) === String(this.filters.building_id));
+            }
+            if (this.filters.site_id) {
+                const bIds = new Set(this.filteredBuildings.map((b) => String(b.id)));
+                return this.allFloors.filter((f) => bIds.has(String(f.building_id)));
+            }
+            return this.allFloors;
+        },
+
+        get filteredSpaces() {
+            if (this.filters.floor_id) {
+                return this.allSpaces.filter((s) => String(s.floor_id) === String(this.filters.floor_id));
+            }
+            if (this.filters.building_id || this.filters.site_id) {
+                const fIds = new Set(this.filteredFloors.map((f) => String(f.id)));
+                return this.allSpaces.filter((s) => fIds.has(String(s.floor_id)));
+            }
+            return this.allSpaces;
+        },
+
+        onSiteChange() {
+            this.filters.building_id = '';
+            this.filters.floor_id = '';
+            this.filters.space_id = '';
+            this.schedulePreview();
+        },
+
+        onBuildingChange() {
+            this.filters.floor_id = '';
+            this.filters.space_id = '';
+            this.schedulePreview();
+        },
+
+        onFloorChange() {
+            this.filters.space_id = '';
+            this.schedulePreview();
+        },
+
+        schedulePreview(delay = 150) {
+            clearTimeout(this._previewTimer);
+            this._previewTimer = setTimeout(() => this.refreshPreview(), delay);
+        },
+
+        async refreshPreview() {
+            if (this.stepType === 'delay' || this.runType === 'workflow') {
+                return;
+            }
+
+            this.previewLoading = true;
+            this.previewError = null;
+
+            const token = document.querySelector('meta[name="csrf-token"]')?.content || '';
+
+            try {
+                const response = await fetch(this.previewUrl, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Accept: 'application/json',
+                        'X-CSRF-TOKEN': token,
+                    },
+                    body: JSON.stringify({
+                        target_type: this.targetType,
+                        group_id: this.groupId ? Number(this.groupId) : null,
+                        ac_unit_ids: this.selectedIds.map(Number).filter((n) => n > 0),
+                        filters: this.filters,
+                    }),
+                });
+
+                const payload = await response.json();
+                if (!response.ok) {
+                    this.previewError = payload?.message || 'Unable to preview targets right now.';
+                    return;
+                }
+
+                this.preview = payload;
+            } catch (error) {
+                this.previewError = 'Network error while loading target preview.';
+            } finally {
+                this.previewLoading = false;
+            }
+        },
+    }));
 });
 
 Alpine.start();

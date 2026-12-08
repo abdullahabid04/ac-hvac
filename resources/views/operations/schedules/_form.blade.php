@@ -8,11 +8,18 @@
 @endphp
 
 <form method="POST" action="{{ $formAction }}" class="space-y-3"
-      x-data="{
+      x-data="operationsTargetPreview({
+          previewUrl: '{{ route('operations.targets.preview') }}',
           runType: '{{ old('run_type', $schedule->run_type) }}',
           targetType: '{{ old('target_type', $schedule->target_type ?? 'group') }}',
-          recurrence: '{{ old('recurrence', $schedule->recurrence) }}'
-      }">
+          recurrence: '{{ old('recurrence', $schedule->recurrence) }}',
+          groupId: '{{ old('group_id', $targetConfig['group_id'] ?? '') }}',
+          selectedIds: @js($selectedIds),
+          filters: @js($filters),
+          buildings: @js(($buildings ?? collect())->map(fn ($b) => ['id' => $b->id, 'site_id' => $b->site_id, 'name' => $b->name])->values()),
+          floors: @js(($floors ?? collect())->map(fn ($f) => ['id' => $f->id, 'building_id' => $f->building_id, 'name' => $f->name])->values()),
+          spaces: @js(($spaces ?? collect())->map(fn ($s) => ['id' => $s->id, 'floor_id' => $s->floor_id, 'name' => $s->name])->values())
+      })">
     @csrf
     @if ($method !== 'POST')
         @method($method)
@@ -61,7 +68,7 @@
         <div class="grid gap-3 md:grid-cols-3">
             <div>
                 <label class="label" for="schedule-target">Target type</label>
-                <select id="schedule-target" name="target_type" class="select" x-model="targetType">
+                <select id="schedule-target" name="target_type" class="select" x-model="targetType" @change="schedulePreview(0)">
                     @foreach ($targetTypes as $value => $label)
                         <option value="{{ $value }}">{{ $label }}</option>
                     @endforeach
@@ -69,7 +76,7 @@
             </div>
             <div x-show="targetType === 'group'" x-cloak>
                 <label class="label" for="schedule-group">Saved group</label>
-                <select id="schedule-group" name="group_id" class="select">
+                <select id="schedule-group" name="group_id" class="select" x-model="groupId" @change="schedulePreview(0)">
                     <option value="">Choose a group…</option>
                     @foreach ($groups as $group)
                         <option value="{{ $group->id }}" @selected((int) old('group_id', $targetConfig['group_id'] ?? 0) === $group->id)>{{ $group->name }}</option>
@@ -80,8 +87,8 @@
 
         <div x-show="targetType === 'manual'" x-cloak>
             <label class="label" for="schedule-acs">Air conditioners</label>
-            <select id="schedule-acs" name="ac_unit_ids[]" multiple size="7" class="select h-auto py-1.5 text-[12px]">
-                @foreach (\App\Models\AcUnit::where('organization_id', $organization->id)->orderBy('asset_code')->get(['id', 'name', 'asset_code']) as $ac)
+            <select id="schedule-acs" name="ac_unit_ids[]" multiple size="7" class="select h-auto py-1.5 text-[12px]" x-model="selectedIds" @change="schedulePreview(0)">
+                @foreach (($acs ?? collect()) as $ac)
                     <option value="{{ $ac->id }}" @selected(in_array($ac->id, $selectedIds, true))>{{ $ac->asset_code }} · {{ $ac->name }}</option>
                 @endforeach
             </select>
@@ -90,35 +97,73 @@
         <div x-show="targetType === 'filter'" x-cloak class="grid gap-3 md:grid-cols-4">
             <div>
                 <label class="label" for="schedule-filter-q">Search</label>
-                <input id="schedule-filter-q" type="search" name="filters[q]" value="{{ old('filters.q', $filters['q'] ?? '') }}" class="input" placeholder="Name or asset ID">
+                <input id="schedule-filter-q" type="search" name="filters[q]" x-model="filters.q" @input="schedulePreview(250)" class="input" placeholder="Name or asset ID">
             </div>
             <div>
                 <label class="label" for="schedule-filter-state">Reported state</label>
-                <select id="schedule-filter-state" name="filters[state]" class="select">
+                <select id="schedule-filter-state" name="filters[state]" x-model="filters.state" @change="schedulePreview(0)" class="select">
                     <option value="">Any</option>
                     @foreach (['on' => 'ON', 'off' => 'OFF', 'unknown' => 'Unknown', 'stale' => 'Stale'] as $value => $label)
-                        <option value="{{ $value }}" @selected(old('filters.state', $filters['state'] ?? '') === $value)>{{ $label }}</option>
+                        <option value="{{ $value }}">{{ $label }}</option>
                     @endforeach
                 </select>
             </div>
             <div>
                 <label class="label" for="schedule-filter-connectivity">Connectivity</label>
-                <select id="schedule-filter-connectivity" name="filters[connectivity]" class="select">
+                <select id="schedule-filter-connectivity" name="filters[connectivity]" x-model="filters.connectivity" @change="schedulePreview(0)" class="select">
                     <option value="">Any</option>
                     @foreach (['online' => 'Online', 'offline' => 'Offline', 'unknown' => 'Unknown'] as $value => $label)
-                        <option value="{{ $value }}" @selected(old('filters.connectivity', $filters['connectivity'] ?? '') === $value)>{{ $label }}</option>
+                        <option value="{{ $value }}">{{ $label }}</option>
                     @endforeach
                 </select>
             </div>
             <div>
                 <label class="label" for="schedule-filter-status">AC status</label>
-                <select id="schedule-filter-status" name="filters[status]" class="select">
+                <select id="schedule-filter-status" name="filters[status]" x-model="filters.status" @change="schedulePreview(0)" class="select">
                     @foreach (['active' => 'Active only', '' => 'Any status', 'inactive' => 'Inactive only'] as $value => $label)
-                        <option value="{{ $value }}" @selected(old('filters.status', $filters['status'] ?? 'active') === $value)>{{ $label }}</option>
+                        <option value="{{ $value }}">{{ $label }}</option>
                     @endforeach
                 </select>
             </div>
+            <div>
+                <label class="label" for="schedule-filter-site">Site</label>
+                <select id="schedule-filter-site" name="filters[site_id]" x-model="filters.site_id" @change="onSiteChange()" class="select">
+                    <option value="">Any site</option>
+                    @foreach (($sites ?? collect()) as $site)
+                        <option value="{{ $site->id }}">{{ $site->name }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div>
+                <label class="label" for="schedule-filter-building">Building</label>
+                <select id="schedule-filter-building" name="filters[building_id]" x-model="filters.building_id" @change="onBuildingChange()" class="select">
+                    <option value="">Any building</option>
+                    <template x-for="b in filteredBuildings" :key="b.id">
+                        <option :value="String(b.id)" x-text="b.name"></option>
+                    </template>
+                </select>
+            </div>
+            <div>
+                <label class="label" for="schedule-filter-floor">Floor</label>
+                <select id="schedule-filter-floor" name="filters[floor_id]" x-model="filters.floor_id" @change="onFloorChange()" class="select">
+                    <option value="">Any floor</option>
+                    <template x-for="f in filteredFloors" :key="f.id">
+                        <option :value="String(f.id)" x-text="f.name"></option>
+                    </template>
+                </select>
+            </div>
+            <div>
+                <label class="label" for="schedule-filter-space">Space</label>
+                <select id="schedule-filter-space" name="filters[space_id]" x-model="filters.space_id" @change="schedulePreview(0)" class="select">
+                    <option value="">Any space</option>
+                    <template x-for="s in filteredSpaces" :key="s.id">
+                        <option :value="String(s.id)" x-text="s.name"></option>
+                    </template>
+                </select>
+            </div>
         </div>
+
+        @include('operations.partials._target-preview')
     </div>
 
     <div class="grid gap-3 md:grid-cols-4">

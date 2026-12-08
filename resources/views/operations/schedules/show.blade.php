@@ -67,7 +67,7 @@
             </p>
             <p class="mt-0.5 text-[10.5px] text-muted">
                 @if ($schedule->isActionSchedule() && $schedule->target() === \App\Enums\TargetType::Group)
-                    {{ \App\Models\AcGroup::find($targetConfig['group_id'] ?? 0)?->name ?? 'Group removed' }}
+                    {{ $targetGroupName ?? 'Group removed' }}
                 @elseif ($schedule->isActionSchedule() && $schedule->target() === \App\Enums\TargetType::Manual)
                     {{ count($targetConfig['ac_unit_ids'] ?? []) }} manually selected AC(s)
                 @elseif ($schedule->isActionSchedule())
