@@ -22,7 +22,7 @@ class AcCommandService
         private NotificationService $notifications,
     ) {}
 
-    public function create(Organization $organization, AcUnit $ac, array $data, User $user): AcCommand
+    public function create(Organization $organization, AcUnit $ac, array $data, ?User $user = null): AcCommand
     {
         if ($ac->organization_id !== $organization->id) {
             abort(404);
@@ -48,19 +48,24 @@ class AcCommandService
 
         $normalized = $this->validator->validateDesiredState($ac, $desiredState);
         $device = $ac->device();
+        $ttl = (int) ($data['expires_in_seconds'] ?? config('hvac.command_ttl_seconds', 300));
 
-        $command = DB::transaction(function () use ($organization, $ac, $device, $normalized, $user, $idempotencyKey, $data) {
+        $command = DB::transaction(function () use ($organization, $ac, $device, $normalized, $user, $idempotencyKey, $data, $ttl) {
+            // Latest intent wins: a queued command that has not reached the
+            // device yet must not replay an obsolete conflicting power state.
+            $this->supersedeConflicting($organization, $ac, $normalized);
+
             $command = AcCommand::create([
                 'organization_id' => $organization->id,
                 'ac_unit_id' => $ac->id,
                 'device_id' => $device?->id,
-                'requested_by' => $user->id,
+                'requested_by' => $user?->id,
                 'command_type' => $data['action'] ?? 'set_state',
                 'desired_state' => $normalized,
                 'ir_profile_version_id' => $ac->ir_profile_version_id,
                 'status' => CommandStatus::Created,
                 'issued_at' => now(),
-                'expires_at' => now()->addSeconds((int) config('hvac.command_ttl_seconds', 300)),
+                'expires_at' => now()->addSeconds(max(30, $ttl)),
                 'idempotency_key' => $idempotencyKey,
                 'correlation_id' => (string) Str::uuid(),
                 'client_request_id' => $data['client_request_id'] ?? null,
@@ -71,7 +76,7 @@ class AcCommandService
                 $ac,
                 EventSource::Portal,
                 'command_requested',
-                "{$user->name} requested ".$this->describeState($normalized)." for {$ac->asset_code}.",
+                ($user?->name ?? 'Automated operations')." requested ".$this->describeState($normalized)." for {$ac->asset_code}.",
                 'pending',
                 user: $user,
                 device: $device,
@@ -88,6 +93,59 @@ class AcCommandService
         }
 
         return $command->fresh();
+    }
+
+    /**
+     * Persist the operator's intent on the AC itself so the heartbeat API can
+     * serve it without waiting for command acknowledgement. Reported state is
+     * never touched here.
+     *
+     * @param  array<string, mixed>  $desiredState
+     * @return array<string, mixed>
+     */
+    public function recordDesiredState(AcUnit $ac, array $desiredState): array
+    {
+        $update = [];
+
+        if (isset($desiredState['power'])) {
+            $update['desired_power_state'] = strtolower((string) $desiredState['power']);
+        }
+
+        if (isset($desiredState['temperature_setpoint_c']) && is_numeric($desiredState['temperature_setpoint_c'])) {
+            $update['desired_temperature_setpoint_c'] = (int) $desiredState['temperature_setpoint_c'];
+        }
+
+        if ($update !== []) {
+            $ac->forceFill($update)->save();
+        }
+
+        return $update;
+    }
+
+    /**
+     * Close conflicting commands that are still sitting in the delivery queue.
+     * Commands already received by a device are left alone: the device owns
+     * that transmission and will report its own outcome.
+     *
+     * @param  array<string, mixed>  $desiredState
+     */
+    private function supersedeConflicting(Organization $organization, AcUnit $ac, array $desiredState): void
+    {
+        if (! isset($desiredState['power'])) {
+            return;
+        }
+
+        AcCommand::query()
+            ->where('organization_id', $organization->id)
+            ->where('ac_unit_id', $ac->id)
+            ->whereIn('status', [CommandStatus::Created->value, CommandStatus::Published->value])
+            ->where('expires_at', '>', now())
+            ->update([
+                'status' => CommandStatus::Expired->value,
+                'failure_code' => 'superseded',
+                'failure_message' => 'A newer desired power state was requested before this command reached the device.',
+                'updated_at' => now(),
+            ]);
     }
 
     public function expireStaleCommands(): int

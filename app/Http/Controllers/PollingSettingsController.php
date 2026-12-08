@@ -9,22 +9,8 @@ class PollingSettingsController extends Controller
 {
     public function edit(Request $request)
     {
-        $organization = $request->attributes->get('organization');
-        $user = $request->user();
-
-        $setting = GlobalPollingSetting::firstOrCreate(
-            ['key' => 'heartbeat_interval_seconds'],
-            [
-                'value' => 30,
-                'updated_by' => $user->id,
-            ],
-        );
-
-        return view('settings.polling', [
-            'organization' => $organization,
-            'user' => $user,
-            'pollingInterval' => (int) $setting->value,
-        ]);
+        // The interval is edited inline on the main settings page.
+        return redirect()->route('settings.index');
     }
 
     public function update(Request $request)

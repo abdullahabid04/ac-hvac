@@ -56,10 +56,7 @@ class SettingsController extends Controller
             'policyScopes' => [
                 'organization' => 'Organization',
             ],
-            'pollingInterval' => (int) GlobalPollingSetting::firstOrCreate(
-                ['key' => 'heartbeat_interval_seconds'],
-                ['value' => 30, 'updated_by' => $user->id]
-            )->value,
+            'pollingInterval' => GlobalPollingSetting::getInterval(),
         ]);
     }
 

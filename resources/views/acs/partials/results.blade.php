@@ -77,22 +77,23 @@
                             $cmdUrl = route('acs.commands.store', $ac);
                             $pollUrl = route('commands.show', ['command' => '__COMMAND__']);
                             $obsAt = $snapshot?->observed_at?->toIso8601String() ?? '';
-                            $deviceStatusClass = 'ac-list-chip-small-' . $device->connectivity()->value;
-                            $deviceStatusText = $device ? $device->connectivity()->label() : 'Unknown';
+                            $deviceStatusClass = 'ac-list-chip-small-' . ($device?->connectivity()->value ?? 'unknown');
+                            $deviceStatusText = $device?->connectivity()->label() ?? 'Unknown';
                         @endphp
             <article x-data="acControl" x-init="config = {
                 acId: {{ $ac->id }},
                 commandUrl: '{{ $cmdUrl }}',
                 commandPollUrl: '{{ $pollUrl }}',
                 power: '{{ $powerVal }}',
-                setpoint: {{ $setpointVal }},
-                desired_power: '{{ $ac->desired_power_state ?? 'null' }}',
-                desired_setpoint: {{ $ac->desired_temperature_setpoint_c ?? 'null' }},
+                setpoint: {{ $setpointVal === null ? 'null' : $setpointVal }},
+                desired_power: {!! $ac->desired_power_state ? "'" . $ac->desired_power_state . "'" : 'null' !!},
+                desired_setpoint: {{ $ac->desired_temperature_setpoint_c === null ? 'null' : $ac->desired_temperature_setpoint_c }},
                 min: {{ $minVal }},
                 max: {{ $maxVal }},
                 step: {{ $stepVal }},
                 canControl: {{ $canControl ? 'true' : 'false' }},
-                pollingInterval: {{ $filters['pollingInterval'] ?? 5 }},
+                pollingInterval: {{ $filters['pollingInterval'] ?? 30 }},
+                lastSeenAt: '{{ $device?->last_seen_at?->toIso8601String() ?? '' }}',
                 deviceOnline: {{ $ac->connectivity() === \App\Enums\ConnectivityStatus::Online ? 'true' : 'false' }},
                 observedAt: '{{ $obsAt }}',
                 quality: '{{ $qualityVal }}'
@@ -133,15 +134,13 @@
                         <div class="flex items-center gap-1 mt-1 sm:mt-0">
                             <button type="button"
                                 class="btn btn-secondary btn-icon shrink-0 h-6 w-6"
-                            <button type="button"
-                                class="btn btn-secondary btn-icon shrink-0 h-6 w-6"
                                 :disabled="! canDecrease || sending"
                                 :class="(! canDecrease || sending) ? 'opacity-40' : ''"
                                 @click="changeSetpoint(-1)"
                                 aria-label="Decrease setpoint">
                                 <span class="text-[13px] font-light leading-none">−</span>
                             </button>
-                            <span class="font-semibold text-ink">{{ $setpointVal !== null ? $setpointVal : '—' }}</span><span class="text-[10px] text-muted">°C</span>
+                            <span class="font-semibold text-ink" x-text="desiredSetpoint !== null && desiredSetpoint !== undefined ? desiredSetpoint : '—'"></span><span class="text-[10px] text-muted">°C</span>
                             <button type="button"
                                 class="btn btn-secondary btn-icon shrink-0 h-6 w-6"
                                 :disabled="! canIncrease || sending"
@@ -149,11 +148,7 @@
                                 @click="changeSetpoint(1)"
                                 aria-label="Increase setpoint">
                                 <span class="text-[13px] font-light leading-none">+</span>
-                                </button>
-                            <div class="flex flex-col items-center sm:gap-1 mt-2">
-                                <span class="text-[9px] text-muted uppercase">Actual:</span>
-                                <span class="text-[10px] font-semibold" x-text="isReportedOn ? 'ON' : (reportedPower === 'known_off' ? 'OFF' : '—')"></span>
-                            </div>
+                            </button>
                         </div>
                     </div>
                     <div class="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3 min-w-[110px]">
@@ -161,7 +156,7 @@
                     </div>
 
                     <div class="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3 min-w-[80px] text-right sm:text-right">
-                        <span class="text-[9px] text-muted">{{ \App\Support\Format::relative($snapshot?->observed_at) }}</span>
+                        <span class="text-[9px] text-muted"><span x-text="lastUpdatedLabel">{{ \App\Support\Format::relative($snapshot?->observed_at) }}</span><template x-if="nextUpdateSeconds !== null"><span> · next <span x-text="nextUpdateSeconds"></span>s</span></template></span>
                     </div>
 
                     <div class="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3 min-w-[70px]">
@@ -192,36 +187,35 @@
                 $minVal = $profile?->temperature_min_c ?? 16;
                 $maxVal = $profile?->temperature_max_c ?? 30;
                 $stepVal = (float) ($profile?->temperature_step_c ?? 1);
-                $connectivity = 'unknown';
-                            if ($device) {
-                                if (in_array($device->status, ['revoked', 'suspended', 'unprovisioned'], true)) {
-                                    $connectivity = 'offline';
-                                } elseif (!$device->last_seen_at) {
-                                    $connectivity = 'unknown';
-                                } elseif ($device->last_seen_at->greaterThanOrEqualTo(now()->subMinutes(10))) {
-                                    $connectivity = 'online';
-                                } elseif ($device->last_seen_at->greaterThanOrEqualTo(now()->subMinutes(5))) {
-                                    $connectivity = 'unknown';
-                                } else {
-                                    $connectivity = 'offline';
-                                }
-                            }
-                            $deviceStatusClass = 'ac-list-chip-small-' . $connectivity;
-                            $deviceStatusText = $device ? ucfirst($connectivity) : 'Unknown';
+                // Use the single authoritative connectivity calculation so the grid
+                // and table views (and the device API) always agree.
+                $connectivity = $device?->connectivity() ?? \App\Enums\ConnectivityStatus::Unknown;
+                $deviceStatusClass = 'ac-list-chip-small-' . $connectivity->value;
+                $deviceStatusText = $device ? $connectivity->label() : 'Unknown';
+                // Reported/actual AC state presentation depends on connectivity:
+                // Checking -> Unavailable, Offline -> keep last confirmed state.
+                if ($connectivity === \App\Enums\ConnectivityStatus::Checking) {
+                    $reportedStateLabel = 'Unavailable';
+                } elseif ($connectivity === \App\Enums\ConnectivityStatus::Offline) {
+                    $reportedStateLabel = $powerVal === 'known_on' ? 'ON' : ($powerVal === 'known_off' ? 'OFF' : 'Unknown');
+                } else {
+                    $reportedStateLabel = ($stale ? 'Stale ' : '') . ($powerVal === 'known_on' ? 'ON' : ($powerVal === 'known_off' ? 'OFF' : 'Unknown'));
+                }
             @endphp
             <article x-data="acControl" x-init="config = {
                 acId: {{ $ac->id }},
                 commandUrl: '{{ $cmdUrl }}',
                 commandPollUrl: '{{ $pollUrl }}',
                 power: '{{ $powerVal }}',
-                setpoint: {{ $setpointVal }},
-                desired_power: '{{ $ac->desired_power_state ?? 'null' }}',
-                desired_setpoint: {{ $ac->desired_temperature_setpoint_c ?? 'null' }},
+                setpoint: {{ $setpointVal === null ? 'null' : $setpointVal }},
+                desired_power: {!! $ac->desired_power_state ? "'" . $ac->desired_power_state . "'" : 'null' !!},
+                desired_setpoint: {{ $ac->desired_temperature_setpoint_c === null ? 'null' : $ac->desired_temperature_setpoint_c }},
                 min: {{ $minVal }},
                 max: {{ $maxVal }},
                 step: {{ $stepVal }},
                 canControl: {{ $canControl ? 'true' : 'false' }},
-                pollingInterval: {{ $filters['pollingInterval'] ?? 5 }},
+                pollingInterval: {{ $filters['pollingInterval'] ?? 30 }},
+                lastSeenAt: '{{ $device?->last_seen_at?->toIso8601String() ?? '' }}',
                 deviceOnline: {{ $ac->connectivity() === \App\Enums\ConnectivityStatus::Online ? 'true' : 'false' }},
                 observedAt: '{{ $obsAt }}',
                 quality: '{{ $qualityVal }}'
@@ -231,7 +225,6 @@
                     <div class="flex flex-wrap items-start justify-between gap-3">
                         <div class="min-w-0">
                             <a href="{{ route('acs.show', $ac) }}" class="block truncate text-[12.5px] font-bold tracking-[-0.01em] text-ink hover:text-blue-700">{{ $ac->asset_code }}</a>
-                            <span class="block text-[9px] text-muted text-xs uppercase tracking-[0.05em]">{{ $ac->id }}</span>
                         </div>
                         <a href="{{ route('acs.show', $ac) }}" class="text-[9px] text-muted hover:text-blue-700" title="View details">
                             <x-icon name="info" :size="12" />
@@ -271,11 +264,6 @@
                                     OFF
                                 </span>
                             </button>
-                            <div class="flex flex-col items-center sm:gap-1 mt-2">
-                                <span class="text-[9px] text-muted uppercase">Actual:</span>
-                                <span class="text-[10px] font-semibold" x-text="isReportedOn ? 'ON' : (reportedPower === 'known_off' ? 'OFF' : '—')"></span>
-                            </div>
-
                         </div>
 
                         <div class="flex flex-col items-center">
@@ -311,9 +299,9 @@
                     <div class="mt-2 flex items-center justify-between gap-2">
                         <span class="ac-list-chip-small {{ $deviceStatusClass }}">{{ $deviceStatusText }}</span>
                         <span class="power-status-chip {{ $powerVal === 'known_on' ? 'bg-success-soft text-[#0d8c4e]' : ($powerVal === 'known_off' ? 'bg-[#f0f4f8] text-neutral' : 'bg-warning-soft text-[#b77405]') }} text-[9px] font-semibold px-2 py-0.5 rounded-full">
-                            {{ $stale ? 'Stale ' : '' }}{{ $powerVal === 'known_on' ? 'ON' : ($powerVal === 'known_off' ? 'OFF' : 'Unknown') }}
+                            {{ $reportedStateLabel }}
                         </span>
-                        <span class="text-[9px] text-muted">{{ \App\Support\Format::relative($snapshot?->observed_at) }}</span>
+                        <span class="text-[9px] text-muted"><span x-text="lastUpdatedLabel">{{ \App\Support\Format::relative($snapshot?->observed_at) }}</span><template x-if="nextUpdateSeconds !== null"><span> · next <span x-text="nextUpdateSeconds"></span>s</span></template></span>
                     </div>
                 </div>
 

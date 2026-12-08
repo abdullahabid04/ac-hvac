@@ -1,16 +1,23 @@
 <?php
 
 use App\Http\Controllers\AcController;
+use App\Http\Controllers\AcGroupController;
+use App\Http\Controllers\ActionDefinitionController;
 use App\Http\Controllers\ActivityController;
 use App\Http\Controllers\AnalyticsController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\BulkActionController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\ExecutionRunController;
 use App\Http\Controllers\LocationsController;
 use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\OperationsController;
 use App\Http\Controllers\ReportController;
+use App\Http\Controllers\ScheduleController;
 use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\PollingSettingsController;
 use App\Http\Controllers\SimulatorController;
+use App\Http\Controllers\WorkflowController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -50,6 +57,54 @@ Route::middleware(['auth', 'organization'])->group(function () {
 
     Route::get('/analytics', [AnalyticsController::class, 'index'])->name('analytics.index');
     Route::get('/activity', [ActivityController::class, 'index'])->name('activity.index');
+
+    /*
+    |--------------------------------------------------------------------------
+    | Operations & automation
+    |--------------------------------------------------------------------------
+    */
+    Route::prefix('operations')->name('operations.')->group(function () {
+        Route::get('/', [OperationsController::class, 'index'])->name('index');
+
+        Route::get('/groups', [AcGroupController::class, 'index'])->name('groups.index');
+        Route::post('/groups', [AcGroupController::class, 'store'])->name('groups.store');
+        Route::get('/groups/{group}', [AcGroupController::class, 'show'])->name('groups.show');
+        Route::put('/groups/{group}', [AcGroupController::class, 'update'])->name('groups.update');
+        Route::delete('/groups/{group}', [AcGroupController::class, 'destroy'])->name('groups.destroy');
+        Route::post('/groups/{group}/status', [AcGroupController::class, 'updateStatus'])->name('groups.status');
+        Route::post('/groups/{group}/members', [AcGroupController::class, 'addMembers'])->name('groups.members.store');
+        Route::delete('/groups/{group}/members/{ac}', [AcGroupController::class, 'removeMember'])->name('groups.members.destroy');
+
+        Route::get('/actions', [ActionDefinitionController::class, 'index'])->name('actions.index');
+        Route::post('/actions', [ActionDefinitionController::class, 'store'])->name('actions.store');
+        Route::put('/actions/{action}', [ActionDefinitionController::class, 'update'])->name('actions.update');
+        Route::delete('/actions/{action}', [ActionDefinitionController::class, 'destroy'])->name('actions.destroy');
+
+        Route::get('/workflows', [WorkflowController::class, 'index'])->name('workflows.index');
+        Route::post('/workflows', [WorkflowController::class, 'store'])->name('workflows.store');
+        Route::get('/workflows/{workflow}', [WorkflowController::class, 'show'])->name('workflows.show');
+        Route::put('/workflows/{workflow}', [WorkflowController::class, 'update'])->name('workflows.update');
+        Route::delete('/workflows/{workflow}', [WorkflowController::class, 'destroy'])->name('workflows.destroy');
+        Route::post('/workflows/{workflow}/steps', [WorkflowController::class, 'storeStep'])->name('workflows.steps.store');
+        Route::delete('/workflows/{workflow}/steps/{step}', [WorkflowController::class, 'destroyStep'])->name('workflows.steps.destroy');
+        Route::post('/workflows/{workflow}/run', [WorkflowController::class, 'run'])->name('workflows.run');
+
+        Route::get('/schedules', [ScheduleController::class, 'index'])->name('schedules.index');
+        Route::post('/schedules', [ScheduleController::class, 'store'])->name('schedules.store');
+        Route::get('/schedules/{schedule}', [ScheduleController::class, 'show'])->name('schedules.show');
+        Route::put('/schedules/{schedule}', [ScheduleController::class, 'update'])->name('schedules.update');
+        Route::delete('/schedules/{schedule}', [ScheduleController::class, 'destroy'])->name('schedules.destroy');
+        Route::post('/schedules/{schedule}/status', [ScheduleController::class, 'updateStatus'])->name('schedules.status');
+        Route::post('/schedules/{schedule}/run', [ScheduleController::class, 'run'])->name('schedules.run');
+
+        Route::get('/bulk', [BulkActionController::class, 'create'])->name('bulk.create');
+        Route::post('/bulk', [BulkActionController::class, 'store'])->name('bulk.store');
+
+        Route::get('/runs', [ExecutionRunController::class, 'index'])->name('runs.index');
+        Route::get('/runs/{run}', [ExecutionRunController::class, 'show'])->name('runs.show');
+        Route::post('/runs/{run}/cancel', [ExecutionRunController::class, 'cancel'])->name('runs.cancel');
+        Route::post('/runs/{run}/items/{item}/retry', [ExecutionRunController::class, 'retryItem'])->name('runs.items.retry');
+    });
 
     Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
     Route::post('/reports', [ReportController::class, 'store'])->name('reports.store');

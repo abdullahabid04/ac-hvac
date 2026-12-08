@@ -198,6 +198,9 @@ document.addEventListener('alpine:init', () => {
         sending: false,
         error: '',
         sendTimer: null,
+        nowMs: Date.now(),
+        tickTimer: null,
+        lastSeenAt: null,
 
         init() {
             this.reportedPower = this.config.power || 'unknown';
@@ -206,10 +209,53 @@ document.addEventListener('alpine:init', () => {
             this.reportedQuality = this.config.quality || 'unknown';
             this.desiredPower = this.desiredPower ?? this.config.desired_power ?? null;
             this.desiredSetpoint = this.desiredSetpoint ?? this.config.desired_setpoint ?? null;
+            this.lastSeenAt = this.config.lastSeenAt || null;
+
+            // Tick once per second so "last updated" and the "next update"
+            // countdown stay live without a page reload. Guard against a
+            // duplicate timer: Alpine auto-calls init() and x-init calls it again.
+            if (this.tickTimer !== null) {
+                clearInterval(this.tickTimer);
+            }
+            this.tickTimer = setInterval(() => { this.nowMs = Date.now(); }, 1000);
+        },
+
+        destroy() {
+            if (this.tickTimer !== null) {
+                clearInterval(this.tickTimer);
+                this.tickTimer = null;
+            }
+            clearTimeout(this.sendTimer);
+        },
+
+        get nextUpdateSeconds() {
+            if (! this.lastSeenAt) {
+                return null;
+            }
+            const interval = Number(this.config.pollingInterval) || 30;
+            const expected = new Date(this.lastSeenAt).getTime() + interval * 1000;
+            return Math.max(0, Math.round((expected - this.nowMs) / 1000));
+        },
+
+        get lastUpdatedLabel() {
+            if (! this.lastSeenAt) {
+                return '—';
+            }
+            const elapsed = Math.max(0, Math.floor((this.nowMs - new Date(this.lastSeenAt).getTime()) / 1000));
+            if (elapsed < 60) {
+                return `${elapsed}s ago`;
+            }
+            if (elapsed < 3600) {
+                return `${Math.floor(elapsed / 60)}m ago`;
+            }
+            if (elapsed < 86400) {
+                return `${Math.floor(elapsed / 3600)}h ago`;
+            }
+            return `${Math.floor(elapsed / 86400)}d ago`;
         },
 
         get isOn() {
-            return this.desiredPower === 'on';
+            return String(this.desiredPower ?? '').toLowerCase() === 'on';
         },
 
         get isReportedOn() {
@@ -230,7 +276,7 @@ document.addEventListener('alpine:init', () => {
             if (! this.desiredPower) {
                 return '—';
             }
-            return this.desiredPower === 'on' ? 'ON' : 'OFF';
+            return String(this.desiredPower).toLowerCase() === 'on' ? 'ON' : 'OFF';
         },
 
         get dialPercent() {
@@ -349,6 +395,8 @@ document.addEventListener('alpine:init', () => {
         currentView: 'grid',
         loading: false,
         debounceTimer: null,
+        pollingInterval: 30,
+        refreshTimer: null,
 
         init() {
             const data = window.__acsFilters || {};
@@ -373,12 +421,30 @@ document.addEventListener('alpine:init', () => {
             if (this.floor_id && !this.filteredFloors.find(f => f.id == this.floor_id)) this.floor_id = null;
             if (this.space_id && !this.filteredSpaces.find(s => s.id == this.space_id)) this.space_id = null;
 
-            this.pollingInterval = this.config.pollingInterval ?? 5;
+            // The interval lives on window.__acsFilters (not this.config, which does
+            // not exist on this component — reading it threw and stopped init()).
+            this.pollingInterval = Number(data.pollingInterval) || 30;
 
-            // Start periodic refresh using the configured interval to keep device connectivity,
-            // power state, and other data fresh without full page reload.
-            this.fetchResults();
-            setInterval(() => this.fetchResults(), this.pollingInterval * 1000);
+            // Start periodic refresh. The initial HTML is already server-rendered,
+            // so we do not issue a redundant request on load.
+            this.startRefreshTimer();
+        },
+
+        destroy() {
+            this.stopRefreshTimer();
+            clearTimeout(this.debounceTimer);
+        },
+
+        startRefreshTimer() {
+            this.stopRefreshTimer();
+            this.refreshTimer = setInterval(() => this.fetchResults(), this.pollingInterval * 1000);
+        },
+
+        stopRefreshTimer() {
+            if (this.refreshTimer !== null) {
+                clearInterval(this.refreshTimer);
+                this.refreshTimer = null;
+            }
         },
 
         get filteredBuildings() {
@@ -397,6 +463,11 @@ document.addEventListener('alpine:init', () => {
         },
 
         async fetchResults() {
+            // Prevent overlapping requests: a slow response must not stack up.
+            if (this.loading) {
+                return;
+            }
+
             this.loading = true;
             const baseUrl = window.__acsFilters?.routeUrl || '/air-conditioners';
             const params = new URLSearchParams({ partial: '1', view: this.currentView });
@@ -409,13 +480,26 @@ document.addEventListener('alpine:init', () => {
             if (this.connectivity) params.set('connectivity', this.connectivity);
 
             try {
-                const response = await fetch(baseUrl + '?' + params.toString());
+                const response = await fetch(baseUrl + '?' + params.toString(), {
+                    headers: { 'Accept': 'text/html' },
+                });
+
+                if (! response.ok) {
+                    throw new Error(`Request failed with status ${response.status}`);
+                }
+
                 const html = await response.text();
                 const container = document.getElementById('results-container');
-                if (container) container.innerHTML = html;
-                if (window.renderCharts) window.renderCharts();
-                if (window.Alpine) window.Alpine.initTree(container);
+
+                if (container) {
+                    container.innerHTML = html;
+                    // Alpine 3 re-initialises newly inserted DOM through its own
+                    // MutationObserver; calling initTree here would double-init
+                    // the components and duplicate their work.
+                    if (window.renderCharts) window.renderCharts(container);
+                }
             } catch (error) {
+                // Never let a failed request stop subsequent refreshes.
                 console.error('Failed to fetch filtered results', error);
             } finally {
                 this.loading = false;

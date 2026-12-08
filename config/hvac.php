@@ -30,6 +30,36 @@ return [
         'physical_remote' => 'Physical remote activity',
         'unknown_ir' => 'Unknown IR signals',
         'command_completed' => 'Command completed (informational)',
+        'operation_failure' => 'Bulk action, workflow and schedule failures',
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Operations & automation
+    |--------------------------------------------------------------------------
+    | Shared hosting is the reference deployment: no queue daemon, no Redis and
+    | no in-process scheduler. Work is advanced by the Laravel Scheduler running
+    | from cron, in bounded batches, so a single tick can never exhaust the
+    | PHP worker or the database connection pool.
+    */
+    'operations' => [
+        // Targets dispatched to the command pipeline per run tick.
+        'batch_size' => (int) env('HVAC_OPS_BATCH_SIZE', 25),
+        // Hard ceiling on a single run so one mistake cannot fan out forever.
+        'max_targets_per_run' => (int) env('HVAC_OPS_MAX_TARGETS', 500),
+        // Cancelled/abandoned runs are closed by the reconciliation tick.
+        'max_steps_per_run' => 25,
+        // Execution commands stay deliverable longer than interactive ones so
+        // an offline device can still collect the operator's intent.
+        'command_ttl_seconds' => (int) env('HVAC_OPS_COMMAND_TTL_SECONDS', 900),
+        // A run is handed back for a later tick once it has been running this long.
+        'stale_running_minutes' => 10,
+        'retry' => [
+            'max_attempts' => (int) env('HVAC_OPS_MAX_ATTEMPTS', 3),
+            'backoff_seconds' => [30, 120, 300],
+        ],
+        // Runs older than this keep their records but stop being advanced.
+        'retention_days' => (int) env('HVAC_OPS_RETENTION_DAYS', 365),
     ],
 
     'report_types' => [

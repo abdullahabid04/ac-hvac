@@ -48,6 +48,7 @@
                     ['route' => 'overview', 'label' => 'Overview', 'icon' => 'dashboard', 'active' => request()->routeIs('overview')],
                     ['route' => 'locations.index', 'label' => 'Locations', 'icon' => 'locations', 'active' => request()->routeIs('locations.*')],
                     ['route' => 'acs.index', 'label' => 'Air Conditioners', 'icon' => 'ac', 'active' => request()->routeIs('acs.*', 'acs.show', 'acs.control')],
+                    ['route' => 'operations.index', 'label' => 'Operations', 'icon' => 'command', 'active' => request()->routeIs('operations.*')],
                     ['route' => 'analytics.index', 'label' => 'Usage & Analytics', 'icon' => 'analytics', 'active' => request()->routeIs('analytics.*')],
                     ['route' => 'activity.index', 'label' => 'Activity History', 'icon' => 'activity', 'active' => request()->routeIs('activity.*')],
                     ['route' => 'reports.index', 'label' => 'Reports', 'icon' => 'reports', 'active' => request()->routeIs('reports.*')],

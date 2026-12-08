@@ -9,6 +9,7 @@ use App\Models\AcCommand;
 use App\Models\Device;
 use App\Services\AcStateProjectionService;
 use App\Services\DeviceEventIngestionService;
+use App\Services\DeviceHealthService;
 use App\Services\RemotePolicyResolver;
 use App\Models\GlobalPollingSetting;
 use Illuminate\Http\Request;
@@ -20,6 +21,7 @@ class DeviceController extends ApiController
         private DeviceEventIngestionService $ingestion,
         private RemotePolicyResolver $policies,
         private AcStateProjectionService $projection,
+        private DeviceHealthService $deviceHealth,
     ) {}
 
     public function heartbeat(Request $request)
@@ -69,6 +71,14 @@ class DeviceController extends ApiController
             ? 'on'
             : 'off';
         $currentSetpoint = (int) $data['t'];
+
+        // Record the successful heartbeat FIRST so connectivity flips to Online
+        // immediately. Without this the unified heartbeat endpoint never updated
+        // last_seen_at and devices were permanently reported Offline/Unknown.
+        $this->deviceHealth->recordHeartbeat($device, [
+            'firmware_version' => $request->input('firmware_version'),
+            'wifi_rssi_dbm' => $request->input('wifi_rssi_dbm'),
+        ], now());
 
         // Process and store the reported state via the existing projection service.
         // This updates CURRENT state only — desired values are untouched.

@@ -264,17 +264,7 @@ class AcController extends Controller
 
         // Persist desired state directly on ac_units so the heartbeat API
         // can serve it without depending on command acknowledgement.
-        $desiredState = $command->desired_state ?? [];
-        $updateData = [];
-        if (isset($desiredState['power'])) {
-            $updateData['desired_power_state'] = strtolower((string) $desiredState['power']);
-        }
-        if (isset($desiredState['temperature_setpoint_c']) && is_numeric($desiredState['temperature_setpoint_c'])) {
-            $updateData['desired_temperature_setpoint_c'] = (int) $desiredState['temperature_setpoint_c'];
-        }
-        if (! empty($updateData)) {
-            $ac->update($updateData);
-        }
+        $this->commands->recordDesiredState($ac, $command->desired_state ?? []);
 
         return response()->json([
             'data' => $this->commandPayload($command),
@@ -380,10 +370,15 @@ class AcController extends Controller
             $query->whereHas('stateSnapshot', fn ($q) => $q->where('observed_at', '<', $staleThreshold)->where('power_state', '!=', PowerState::Unknown->value));
         }
 
-        $offlineThreshold = now()->subMinutes((int) config('hvac.device_offline_after_minutes', 5));
+        // Keep the filter consistent with Device::connectivity(), which works in
+        // SECONDS from the global polling interval (one interval = Online boundary,
+        // two intervals = Offline boundary).
+        $interval = (int) GlobalPollingSetting::getInterval();
+        $onlineThreshold = now()->subSeconds($interval);
+        $offlineThreshold = now()->subSeconds($interval * 2);
 
         if ($filters['connectivity'] === 'online') {
-            $query->whereHas('currentAssignment.device', fn ($q) => $q->where('status', 'active')->where('last_seen_at', '>=', $offlineThreshold));
+            $query->whereHas('currentAssignment.device', fn ($q) => $q->where('status', 'active')->where('last_seen_at', '>=', $onlineThreshold));
         } elseif ($filters['connectivity'] === 'offline') {
             $query->whereHas('currentAssignment.device', fn ($q) => $q->where(function ($d) use ($offlineThreshold) {
                 $d->whereIn('status', ['revoked', 'suspended', 'unprovisioned'])

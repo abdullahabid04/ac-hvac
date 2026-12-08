@@ -82,15 +82,16 @@ class Device extends Model
             return ConnectivityStatus::Unknown;
         }
 
+        // The global polling interval is stored in SECONDS.
         $interval = (int) GlobalPollingSetting::getInterval();
 
-        // Device is online if last seen within the heartbeat interval
-        if ($this->last_seen_at->greaterThanOrEqualTo(now()->subMinutes($interval))) {
+        // Device is online while less than one full interval has elapsed.
+        if ($this->last_seen_at->greaterThanOrEqualTo(now()->subSeconds($interval))) {
             return ConnectivityStatus::Online;
         }
 
-        // Device is checking if last seen within twice the interval (missed one cycle)
-        if ($this->last_seen_at->greaterThanOrEqualTo(now()->subMinutes($interval * 2))) {
+        // One complete interval missed: still Checking until the second interval elapses.
+        if ($this->last_seen_at->greaterThanOrEqualTo(now()->subSeconds($interval * 2))) {
             return ConnectivityStatus::Checking;
         }
 

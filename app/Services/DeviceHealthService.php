@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\EventSource;
 use App\Enums\NotificationSeverity;
 use App\Models\Device;
+use App\Models\GlobalPollingSetting;
 use Illuminate\Support\Carbon;
 
 class DeviceHealthService
@@ -53,7 +54,10 @@ class DeviceHealthService
 
     public function detectOfflineDevices(): int
     {
-        $threshold = now()->subMinutes((int) config('hvac.device_offline_after_minutes', 5));
+        // Offline is reached only after TWO complete missed intervals.
+        // The global polling interval is stored in SECONDS.
+        $interval = (int) GlobalPollingSetting::getInterval();
+        $threshold = now()->subSeconds($interval * 2);
 
         $devices = Device::query()
             ->whereIn('status', ['active'])
@@ -63,8 +67,24 @@ class DeviceHealthService
             ->with('organization', 'currentAssignment.acUnit')
             ->get();
 
+        $flagged = 0;
+
         foreach ($devices as $device) {
+            // Re-check against fresh data so a heartbeat that arrived after the
+            // query cannot be overwritten by this (older) monitoring pass.
+            $stillStale = Device::query()
+                ->whereKey($device->id)
+                ->whereNull('offline_notified_at')
+                ->whereNotNull('last_seen_at')
+                ->where('last_seen_at', '<', $threshold)
+                ->exists();
+
+            if (! $stillStale) {
+                continue;
+            }
+
             $device->update(['offline_notified_at' => now()]);
+            $flagged++;
             $ac = $device->acUnit();
 
             $this->notifications->notify(
@@ -90,6 +110,6 @@ class DeviceHealthService
             );
         }
 
-        return $devices->count();
+        return $flagged;
     }
 }

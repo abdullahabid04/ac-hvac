@@ -535,6 +535,10 @@
         @apply bg-danger-soft text-danger;
     }
 
+    .ac-list-chip-small-checking {
+        @apply bg-warning-soft text-[#b77405];
+    }
+
     .ac-list-chip-small-unknown {
         @apply bg-[#f0f4f8] text-neutral;
     }

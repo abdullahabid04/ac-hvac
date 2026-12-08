@@ -190,24 +190,28 @@
                             $cmdUrl = route('acs.commands.store', $ac);
                             $pollUrl = route('commands.show', ['command' => '__COMMAND__']);
                             $obsAt = $snapshot?->observed_at?->toIso8601String() ?? '';
-                            $deviceStatusClass = $device ? 'ac-list-chip-small-online' : 'ac-list-chip-small-unknown';
-                            $deviceStatusText = $device ? $device->connectivity()->label() : 'Unknown';
+                            $deviceStatusClass = 'ac-list-chip-small-' . ($device?->connectivity()->value ?? 'unknown');
+                            $deviceStatusText = $device?->connectivity()->label() ?? 'Unknown';
                         ?>
-                        <article x-data="acControl" x-init="config = {
-                    acId: <?php echo e($ac->id); ?>,
-                    commandUrl: '<?php echo e($cmdUrl); ?>',
-                    commandPollUrl: '<?php echo e($pollUrl); ?>',
-                    power: '<?php echo e($powerVal); ?>',
-                    setpoint: <?php echo e($setpointVal); ?>,
-                    min: <?php echo e($minVal); ?>,
-                    max: <?php echo e($maxVal); ?>,
-                    step: <?php echo e($stepVal); ?>,
-                    canControl: <?php echo e($canControl ? 'true' : 'false'); ?>,
-                    deviceOnline: <?php echo e($ac->connectivity() === \App\Enums\ConnectivityStatus::Online ? 'true' : 'false'); ?>,
-                    observedAt: '<?php echo e($obsAt); ?>',
-                    quality: '<?php echo e($qualityVal); ?>'
-                }; init()"
-                    class="list-ac-card border border-line/85 rounded-xl bg-white p-3 flex flex-col md:flex-row items-center justify-between gap-3 transition hover:border-blue-300 hover:shadow-[0_4px_12px_rgba(8,117,201,0.15)]">
+            <article x-data="acControl" x-init="config = {
+                acId: <?php echo e($ac->id); ?>,
+                commandUrl: '<?php echo e($cmdUrl); ?>',
+                commandPollUrl: '<?php echo e($pollUrl); ?>',
+                power: '<?php echo e($powerVal); ?>',
+                setpoint: <?php echo e($setpointVal === null ? 'null' : $setpointVal); ?>,
+                desired_power: <?php echo $ac->desired_power_state ? "'" . $ac->desired_power_state . "'" : 'null'; ?>,
+                desired_setpoint: <?php echo e($ac->desired_temperature_setpoint_c === null ? 'null' : $ac->desired_temperature_setpoint_c); ?>,
+                min: <?php echo e($minVal); ?>,
+                max: <?php echo e($maxVal); ?>,
+                step: <?php echo e($stepVal); ?>,
+                canControl: <?php echo e($canControl ? 'true' : 'false'); ?>,
+                pollingInterval: <?php echo e($filters['pollingInterval'] ?? 30); ?>,
+                lastSeenAt: '<?php echo e($device?->last_seen_at?->toIso8601String() ?? ''); ?>',
+                deviceOnline: <?php echo e($ac->connectivity() === \App\Enums\ConnectivityStatus::Online ? 'true' : 'false'); ?>,
+                observedAt: '<?php echo e($obsAt); ?>',
+                quality: '<?php echo e($qualityVal); ?>'
+            }; init()"
+                class="list-ac-card border border-line/85 rounded-xl bg-white p-3 flex flex-col md:flex-row items-center justify-between gap-3 transition hover:border-blue-300 hover:shadow-[0_4px_12px_rgba(8,117,201,0.15)]">
                     <div class="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3 min-w-[110px]">
                         <a href="<?php echo e(route('acs.show', $ac)); ?>" class="text-[12px] font-bold text-ink truncate hover:text-blue-700"><?php echo e($ac->asset_code); ?></a>
                         <span class="block text-[9px] text-muted truncate"><?php echo e($ac->name); ?></span>
@@ -226,8 +230,8 @@
                         <button type="button"
                             class="rocker rocker-sm <?php echo e($canControl && $ac->connectivity() === \App\Enums\ConnectivityStatus::Online ? '' : 'opacity-70'); ?>"
                             :data-on="isOn ? 'true' : 'false'"
-                            :data-pending="pending ? 'true' : 'false'"
-                            :disabled="! config.canControl || pending"
+                            :data-sending="sending ? 'true' : 'false'"
+                            :disabled="! config.canControl || sending"
                             aria-label="AC power rocker. ON is at the top, OFF is at the bottom."
                             @click="setPower(isOn ? 'off' : 'on')">
                             <span class="rocker-thumb" :class="isOn ? 'rocker-thumb-on' : 'rocker-thumb-off'"></span>
@@ -281,17 +285,17 @@
                         <div class="flex items-center gap-1 mt-1 sm:mt-0">
                             <button type="button"
                                 class="btn btn-secondary btn-icon shrink-0 h-6 w-6"
-                                :disabled="! canDecrease || pending"
-                                :class="(! canDecrease || pending) ? 'opacity-40' : ''"
+                                :disabled="! canDecrease || sending"
+                                :class="(! canDecrease || sending) ? 'opacity-40' : ''"
                                 @click="changeSetpoint(-1)"
                                 aria-label="Decrease setpoint">
                                 <span class="text-[13px] font-light leading-none">−</span>
                             </button>
-                            <span class="font-semibold text-ink"><?php echo e($setpointVal !== null ? $setpointVal : '—'); ?></span><span class="text-[10px] text-muted">°C</span>
+                            <span class="font-semibold text-ink" x-text="desiredSetpoint !== null && desiredSetpoint !== undefined ? desiredSetpoint : '—'"></span><span class="text-[10px] text-muted">°C</span>
                             <button type="button"
                                 class="btn btn-secondary btn-icon shrink-0 h-6 w-6"
-                                :disabled="! canIncrease || pending"
-                                :class="(! canIncrease || pending) ? 'opacity-40' : ''"
+                                :disabled="! canIncrease || sending"
+                                :class="(! canIncrease || sending) ? 'opacity-40' : ''"
                                 @click="changeSetpoint(1)"
                                 aria-label="Increase setpoint">
                                 <span class="text-[13px] font-light leading-none">+</span>
@@ -303,7 +307,7 @@
                     </div>
 
                     <div class="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3 min-w-[80px] text-right sm:text-right">
-                        <span class="text-[9px] text-muted"><?php echo e(\App\Support\Format::relative($snapshot?->observed_at)); ?></span>
+                        <span class="text-[9px] text-muted"><span x-text="lastUpdatedLabel"><?php echo e(\App\Support\Format::relative($snapshot?->observed_at)); ?></span><template x-if="nextUpdateSeconds !== null"><span> · next <span x-text="nextUpdateSeconds"></span>s</span></template></span>
                     </div>
 
                     <div class="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3 min-w-[70px]">
@@ -353,19 +357,35 @@
                 $minVal = $profile?->temperature_min_c ?? 16;
                 $maxVal = $profile?->temperature_max_c ?? 30;
                 $stepVal = (float) ($profile?->temperature_step_c ?? 1);
-                $deviceStatusClass = $device ? 'ac-list-chip-small-online' : 'ac-list-chip-small-unknown';
-                $deviceStatusText = $device ? $device->connectivity()->label() : 'Unknown';
+                // Use the single authoritative connectivity calculation so the grid
+                // and table views (and the device API) always agree.
+                $connectivity = $device?->connectivity() ?? \App\Enums\ConnectivityStatus::Unknown;
+                $deviceStatusClass = 'ac-list-chip-small-' . $connectivity->value;
+                $deviceStatusText = $device ? $connectivity->label() : 'Unknown';
+                // Reported/actual AC state presentation depends on connectivity:
+                // Checking -> Unavailable, Offline -> keep last confirmed state.
+                if ($connectivity === \App\Enums\ConnectivityStatus::Checking) {
+                    $reportedStateLabel = 'Unavailable';
+                } elseif ($connectivity === \App\Enums\ConnectivityStatus::Offline) {
+                    $reportedStateLabel = $powerVal === 'known_on' ? 'ON' : ($powerVal === 'known_off' ? 'OFF' : 'Unknown');
+                } else {
+                    $reportedStateLabel = ($stale ? 'Stale ' : '') . ($powerVal === 'known_on' ? 'ON' : ($powerVal === 'known_off' ? 'OFF' : 'Unknown'));
+                }
             ?>
             <article x-data="acControl" x-init="config = {
                 acId: <?php echo e($ac->id); ?>,
                 commandUrl: '<?php echo e($cmdUrl); ?>',
                 commandPollUrl: '<?php echo e($pollUrl); ?>',
                 power: '<?php echo e($powerVal); ?>',
-                setpoint: <?php echo e($setpointVal); ?>,
+                setpoint: <?php echo e($setpointVal === null ? 'null' : $setpointVal); ?>,
+                desired_power: <?php echo $ac->desired_power_state ? "'" . $ac->desired_power_state . "'" : 'null'; ?>,
+                desired_setpoint: <?php echo e($ac->desired_temperature_setpoint_c === null ? 'null' : $ac->desired_temperature_setpoint_c); ?>,
                 min: <?php echo e($minVal); ?>,
                 max: <?php echo e($maxVal); ?>,
                 step: <?php echo e($stepVal); ?>,
                 canControl: <?php echo e($canControl ? 'true' : 'false'); ?>,
+                pollingInterval: <?php echo e($filters['pollingInterval'] ?? 30); ?>,
+                lastSeenAt: '<?php echo e($device?->last_seen_at?->toIso8601String() ?? ''); ?>',
                 deviceOnline: <?php echo e($ac->connectivity() === \App\Enums\ConnectivityStatus::Online ? 'true' : 'false'); ?>,
                 observedAt: '<?php echo e($obsAt); ?>',
                 quality: '<?php echo e($qualityVal); ?>'
@@ -375,7 +395,6 @@
                     <div class="flex flex-wrap items-start justify-between gap-3">
                         <div class="min-w-0">
                             <a href="<?php echo e(route('acs.show', $ac)); ?>" class="block truncate text-[12.5px] font-bold tracking-[-0.01em] text-ink hover:text-blue-700"><?php echo e($ac->asset_code); ?></a>
-                            <span class="block text-[9px] text-muted text-xs uppercase tracking-[0.05em]"><?php echo e($ac->id); ?></span>
                         </div>
                         <a href="<?php echo e(route('acs.show', $ac)); ?>" class="text-[9px] text-muted hover:text-blue-700" title="View details">
                             <?php if (isset($component)) { $__componentOriginalce262628e3a8d44dc38fd1f3965181bc = $component; } ?>
@@ -439,8 +458,8 @@
                             <button type="button"
                                 class="rocker rocker-sm <?php echo e($canControl && $ac->connectivity() === \App\Enums\ConnectivityStatus::Online ? '' : 'opacity-70'); ?>"
                                 :data-on="isOn ? 'true' : 'false'"
-                                :data-pending="pending ? 'true' : 'false'"
-                                :disabled="! config.canControl || pending"
+                                :data-sending="sending ? 'true' : 'false'"
+                                :disabled="! config.canControl || sending"
                                 aria-label="AC power rocker. ON is at the top, OFF is at the bottom."
                                 @click="setPower(isOn ? 'off' : 'on')">
                                 <span class="rocker-thumb" :class="isOn ? 'rocker-thumb-on' : 'rocker-thumb-off'"></span>
@@ -498,23 +517,23 @@
                                 <div class="temp-dial-inner">
                                     <p class="text-[8px] font-semibold uppercase tracking-[0.12em] text-muted">Setpoint</p>
                                     <p class="mt-0.5 temp-text-sm">
-                                        <span x-text="(requestedSetpoint !== null && requestedSetpoint !== undefined) ? requestedSetpoint : '—'"></span><span class="text-[14px] align-top">°C</span>
+                                        <span x-text="(desiredSetpoint !== null && desiredSetpoint !== undefined) ? desiredSetpoint : '—'"></span><span class="text-[14px] align-top">°C</span>
                                     </p>
                                 </div>
                             </div>
                             <div class="flex items-center gap-1 mt-1">
                                 <button type="button"
                                     class="btn btn-secondary btn-icon shrink-0 h-6 w-6"
-                                    :disabled="! canDecrease || pending"
-                                    :class="(! canDecrease || pending) ? 'opacity-40' : ''"
+                                    :disabled="! canDecrease || sending"
+                                    :class="(! canDecrease || sending) ? 'opacity-40' : ''"
                                     @click="changeSetpoint(-1)"
                                     aria-label="Decrease setpoint">
                                     <span class="text-[14px] font-light leading-none">−</span>
                                 </button>
                                 <button type="button"
                                     class="btn btn-secondary btn-icon shrink-0 h-6 w-6"
-                                    :disabled="! canIncrease || pending"
-                                    :class="(! canIncrease || pending) ? 'opacity-40' : ''"
+                                    :disabled="! canIncrease || sending"
+                                    :class="(! canIncrease || sending) ? 'opacity-40' : ''"
                                     @click="changeSetpoint(1)"
                                     aria-label="Increase setpoint">
                                     <span class="text-[14px] font-light leading-none">+</span>
@@ -526,10 +545,10 @@
                     <div class="mt-2 flex items-center justify-between gap-2">
                         <span class="ac-list-chip-small <?php echo e($deviceStatusClass); ?>"><?php echo e($deviceStatusText); ?></span>
                         <span class="power-status-chip <?php echo e($powerVal === 'known_on' ? 'bg-success-soft text-[#0d8c4e]' : ($powerVal === 'known_off' ? 'bg-[#f0f4f8] text-neutral' : 'bg-warning-soft text-[#b77405]')); ?> text-[9px] font-semibold px-2 py-0.5 rounded-full">
-                            <?php echo e($stale ? 'Stale ' : ''); ?><?php echo e($powerVal === 'known_on' ? 'ON' : ($powerVal === 'known_off' ? 'OFF' : 'Unknown')); ?>
+                            <?php echo e($reportedStateLabel); ?>
 
                         </span>
-                        <span class="text-[9px] text-muted"><?php echo e(\App\Support\Format::relative($snapshot?->observed_at)); ?></span>
+                        <span class="text-[9px] text-muted"><span x-text="lastUpdatedLabel"><?php echo e(\App\Support\Format::relative($snapshot?->observed_at)); ?></span><template x-if="nextUpdateSeconds !== null"><span> · next <span x-text="nextUpdateSeconds"></span>s</span></template></span>
                     </div>
                 </div>
 
