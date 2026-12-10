@@ -4,11 +4,13 @@
 <?php $__env->startSection('content'); ?>
     <?php
         $snapshot = $ac->stateSnapshot;
-        $stale = $snapshot?->isStale() ?? true;
+        $presented = $ac->presentedPowerState();
+        $connectivity = $presented['connectivity'];
+        $stale = $presented['is_stale'];
         $device = $ac->currentAssignment?->device;
-        $stateColor = $snapshot?->power_state === \App\Enums\PowerState::KnownOn && ! $stale
+        $stateColor = $presented['tone'] === 'on'
             ? 'text-[#0d8c4e]'
-            : 'text-ink';
+            : ($presented['tone'] === 'stale' || $presented['tone'] === 'unavailable' ? 'text-[#b77405]' : 'text-ink');
 
         $formatHistoryValue = function ($value, string $field) {
             if (is_array($value)) {
@@ -259,14 +261,14 @@
                 <div class="flex flex-col items-end gap-1">
                     <?php if (isset($component)) { $__componentOriginalb254a181568b9eef85fcdb4bf6b8eccf = $component; } ?>
 <?php if (isset($attributes)) { $__attributesOriginalb254a181568b9eef85fcdb4bf6b8eccf = $attributes; } ?>
-<?php $component = Illuminate\View\AnonymousComponent::resolve(['view' => 'components.connectivity-badge','data' => ['status' => $ac->connectivity()]] + (isset($attributes) && $attributes instanceof Illuminate\View\ComponentAttributeBag ? $attributes->all() : [])); ?>
+<?php $component = Illuminate\View\AnonymousComponent::resolve(['view' => 'components.connectivity-badge','data' => ['status' => $connectivity]] + (isset($attributes) && $attributes instanceof Illuminate\View\ComponentAttributeBag ? $attributes->all() : [])); ?>
 <?php $component->withName('connectivity-badge'); ?>
 <?php if ($component->shouldRender()): ?>
 <?php $__env->startComponent($component->resolveView(), $component->data()); ?>
 <?php if (isset($attributes) && $attributes instanceof Illuminate\View\ComponentAttributeBag): ?>
 <?php $attributes = $attributes->except(\Illuminate\View\AnonymousComponent::ignoredParameterNames()); ?>
 <?php endif; ?>
-<?php $component->withAttributes(['status' => \Illuminate\View\Compilers\BladeCompiler::sanitizeComponentAttribute($ac->connectivity())]); ?>
+<?php $component->withAttributes(['status' => \Illuminate\View\Compilers\BladeCompiler::sanitizeComponentAttribute($connectivity)]); ?>
 <?php echo $__env->renderComponent(); ?>
 <?php endif; ?>
 <?php if (isset($__attributesOriginalb254a181568b9eef85fcdb4bf6b8eccf)): ?>
@@ -277,7 +279,8 @@
 <?php $component = $__componentOriginalb254a181568b9eef85fcdb4bf6b8eccf; ?>
 <?php unset($__componentOriginalb254a181568b9eef85fcdb4bf6b8eccf); ?>
 <?php endif; ?>
-                    <span class="text-[10px] text-muted">Last update <?php echo e(\App\Support\Format::relative($snapshot?->observed_at)); ?></span>
+                    <span class="text-[10px] text-muted">Last heartbeat <?php echo e(\App\Support\Format::relative($device?->last_seen_at)); ?></span>
+                    <span class="text-[10px] text-muted">Last confirmed state <?php echo e(\App\Support\Format::relative($snapshot?->observed_at)); ?></span>
                 </div>
             </div>
         </div>
@@ -320,12 +323,20 @@
 <?php $component = $__componentOriginalce262628e3a8d44dc38fd1f3965181bc; ?>
 <?php unset($__componentOriginalce262628e3a8d44dc38fd1f3965181bc); ?>
 <?php endif; ?>
-                    <?php echo e($snapshot?->power_state?->shortLabel() ?? 'Unknown'); ?>
+                    <?php echo e($presented['label']); ?>
 
                 </p>
                 <p class="mt-1 text-[10px] text-muted">
-                    <?php echo e($stale ? 'Stale — not confirmed OFF' : 'Quality: '.($snapshot?->quality?->label() ?? 'Unknown')); ?>
+                    <?php if($connectivity === \App\Enums\ConnectivityStatus::Checking): ?>
+                        Device checking — current AC state unavailable
+                    <?php elseif($connectivity === \App\Enums\ConnectivityStatus::Offline): ?>
+                        Device offline — last confirmed state retained, not assumed OFF
+                    <?php elseif($stale): ?>
+                        Stale — not assumed OFF
+                    <?php else: ?>
+                        Quality: <?php echo e($snapshot?->quality?->label() ?? 'Unknown'); ?>
 
+                    <?php endif; ?>
                 </p>
             </div>
             <div class="stat-card">

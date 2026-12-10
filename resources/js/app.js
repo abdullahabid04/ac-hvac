@@ -228,20 +228,34 @@ document.addEventListener('alpine:init', () => {
             clearTimeout(this.sendTimer);
         },
 
-        get nextUpdateSeconds() {
-            if (! this.lastSeenAt) {
+        parseTimestampMs(value) {
+            if (value === null || value === undefined || value === '') {
                 return null;
             }
-            const interval = Number(this.config.pollingInterval) || 30;
-            const expected = new Date(this.lastSeenAt).getTime() + interval * 1000;
-            return Math.max(0, Math.round((expected - this.nowMs) / 1000));
+            if (typeof value === 'number' && Number.isFinite(value)) {
+                // Distinguish Unix seconds (< 1e12) from milliseconds (>= 1e12).
+                return value < 1e12 ? value * 1000 : value;
+            }
+            const trimmed = String(value).trim();
+            if (! trimmed) {
+                return null;
+            }
+            if (/^\d+(\.\d+)?$/.test(trimmed)) {
+                const numeric = Number(trimmed);
+                if (! Number.isFinite(numeric)) {
+                    return null;
+                }
+                return numeric < 1e12 ? numeric * 1000 : numeric;
+            }
+            const parsed = Date.parse(trimmed);
+            return Number.isFinite(parsed) ? parsed : null;
         },
 
-        get lastUpdatedLabel() {
-            if (! this.lastSeenAt) {
-                return '—';
+        formatRelativeMs(tsMs) {
+            if (tsMs === null) {
+                return 'Never';
             }
-            const elapsed = Math.max(0, Math.floor((this.nowMs - new Date(this.lastSeenAt).getTime()) / 1000));
+            const elapsed = Math.max(0, Math.floor((this.nowMs - tsMs) / 1000));
             if (elapsed < 60) {
                 return `${elapsed}s ago`;
             }
@@ -252,6 +266,122 @@ document.addEventListener('alpine:init', () => {
                 return `${Math.floor(elapsed / 3600)}h ago`;
             }
             return `${Math.floor(elapsed / 86400)}d ago`;
+        },
+
+        get connectivity() {
+            const status = String(this.config.deviceStatus || '').toLowerCase();
+            if (['revoked', 'suspended', 'unprovisioned'].includes(status)) {
+                return 'offline';
+            }
+            const lastSeenMs = this.parseTimestampMs(this.lastSeenAt);
+            if (lastSeenMs === null) {
+                return 'unknown';
+            }
+            const interval = Math.max(30, Math.min(600, Number(this.config.pollingInterval) || 30));
+            const elapsedSec = (this.nowMs - lastSeenMs) / 1000;
+            if (elapsedSec <= interval) {
+                return 'online';
+            }
+            if (elapsedSec <= interval * 2) {
+                return 'checking';
+            }
+            return 'offline';
+        },
+
+        get isOnline() {
+            return this.connectivity === 'online';
+        },
+
+        get connectivityLabel() {
+            return {
+                online: 'Online',
+                checking: 'Checking',
+                offline: 'Offline',
+                unknown: 'Unknown',
+            }[this.connectivity] || 'Unknown';
+        },
+
+        get connectivityChipClass() {
+            return `ac-list-chip-small-${this.connectivity}`;
+        },
+
+        get isSnapshotStale() {
+            const obsMs = this.parseTimestampMs(this.reportedAt);
+            if (obsMs === null) {
+                return true;
+            }
+            const staleMinutes = Number(this.config.stateStaleMinutes) || 5;
+            return (this.nowMs - obsMs) > staleMinutes * 60 * 1000;
+        },
+
+        get reportedStateLabel() {
+            const conn = this.connectivity;
+            const p = this.reportedPower || 'unknown';
+            const isKnown = p === 'known_on' || p === 'known_off';
+            const short = p === 'known_on' ? 'ON' : (p === 'known_off' ? 'OFF' : 'Unknown');
+
+            if (conn === 'checking') {
+                return isKnown ? 'AC Unavailable' : 'Unknown';
+            }
+            if (conn === 'offline') {
+                return isKnown ? `Last known ${short}` : 'Unknown';
+            }
+            if (conn === 'online') {
+                if (! isKnown) {
+                    return p === 'stale' ? 'Stale' : 'Unknown';
+                }
+                return this.isSnapshotStale ? `Stale ${short}` : short;
+            }
+            return isKnown ? (this.isSnapshotStale ? `Last known ${short}` : short) : 'Unknown';
+        },
+
+        get reportedStateChipClass() {
+            const conn = this.connectivity;
+            const p = this.reportedPower || 'unknown';
+            const isKnown = p === 'known_on' || p === 'known_off';
+
+            if (conn === 'checking') {
+                return isKnown ? 'bg-warning-soft text-[#b77405]' : 'bg-[#f0f4f8] text-neutral';
+            }
+            if (conn === 'offline') {
+                return isKnown ? 'bg-warning-soft text-[#b77405]' : 'bg-[#f0f4f8] text-neutral';
+            }
+            if (conn === 'online' && isKnown && ! this.isSnapshotStale) {
+                return p === 'known_on'
+                    ? 'bg-success-soft text-[#0d8c4e]'
+                    : 'bg-[#f0f4f8] text-neutral';
+            }
+            return isKnown ? 'bg-warning-soft text-[#b77405]' : 'bg-[#f0f4f8] text-neutral';
+        },
+
+        get nextUpdateSeconds() {
+            if (this.connectivity !== 'online') {
+                return null;
+            }
+            const lastSeenMs = this.parseTimestampMs(this.lastSeenAt);
+            if (lastSeenMs === null) {
+                return null;
+            }
+            const interval = Math.max(30, Math.min(600, Number(this.config.pollingInterval) || 30));
+            const expected = lastSeenMs + interval * 1000;
+            return Math.max(0, Math.round((expected - this.nowMs) / 1000));
+        },
+
+        get lastHeartbeatLabel() {
+            return this.formatRelativeMs(this.parseTimestampMs(this.lastSeenAt));
+        },
+
+        get lastConfirmedLabel() {
+            return this.formatRelativeMs(this.parseTimestampMs(this.reportedAt));
+        },
+
+        get lastUpdatedLabel() {
+            const hb = this.parseTimestampMs(this.lastSeenAt);
+            return hb !== null ? `HB ${this.formatRelativeMs(hb)}` : 'No heartbeat';
+        },
+
+        get freshnessTooltip() {
+            return `Last heartbeat: ${this.lastHeartbeatLabel} · Last confirmed AC state: ${this.lastConfirmedLabel}`;
         },
 
         get isOn() {
@@ -369,8 +499,12 @@ document.addEventListener('alpine:init', () => {
                     this.desiredSetpoint = desiredState.temperature_setpoint_c;
                 }
 
-                this.message = label;
-                this.$store.toasts.push(label, 'success');
+                const toastMessage = (! this.isOnline && payload?.meta?.delivery_note)
+                    ? `${label} — device ${this.connectivityLabel.toLowerCase()}; queued for delivery on reconnection.`
+                    : label;
+
+                this.message = toastMessage;
+                this.$store.toasts.push(toastMessage, 'success');
             } catch (error) {
                 this.error = error.message || 'The command could not be sent.';
                 this.$store.toasts.push(this.error, 'error');
@@ -533,11 +667,24 @@ document.addEventListener('alpine:init', () => {
 
     Alpine.data('operationsTargetPreview', (initial = {}) => ({
         previewUrl: initial.previewUrl || '/operations/targets/preview',
+        actionStoreUrl: initial.actionStoreUrl || '/operations/actions',
         targetType: initial.targetType || 'group',
         stepType: initial.stepType || 'action',
         runType: initial.runType || 'action',
         recurrence: initial.recurrence || 'once',
         actionType: initial.actionType || 'turn_on',
+        actions: Array.isArray(initial.actions) ? initial.actions : [],
+        selectedActionId: initial.selectedActionId ? String(initial.selectedActionId) : '',
+        createActionOpen: false,
+        creatingAction: false,
+        createActionError: null,
+        createActionFieldErrors: {},
+        newAction: {
+            name: '',
+            description: '',
+            action_type: 'turn_on',
+            temperature_setpoint_c: 22,
+        },
         groupId: initial.groupId ? String(initial.groupId) : '',
         selectedIds: Array.isArray(initial.selectedIds) ? initial.selectedIds.map(String) : [],
         filters: {
@@ -560,6 +707,94 @@ document.addEventListener('alpine:init', () => {
 
         init() {
             this.schedulePreview();
+        },
+
+        get selectedAction() {
+            if (!this.selectedActionId) return null;
+            return this.actions.find((a) => String(a.id) === String(this.selectedActionId)) || null;
+        },
+
+        get canStartBulk() {
+            if (!this.selectedActionId || this.previewLoading) return false;
+            if (this.preview && Number(this.preview.count) <= 0) return false;
+            return true;
+        },
+
+        openCreateAction() {
+            this.createActionError = null;
+            this.createActionFieldErrors = {};
+            this.newAction = {
+                name: '',
+                description: '',
+                action_type: 'turn_on',
+                temperature_setpoint_c: 22,
+            };
+            this.createActionOpen = true;
+            this.$nextTick(() => {
+                document.getElementById('inline-action-name')?.focus();
+            });
+        },
+
+        closeCreateAction() {
+            if (this.creatingAction) return;
+            this.createActionOpen = false;
+        },
+
+        async submitCreateAction() {
+            if (this.creatingAction) return;
+            this.creatingAction = true;
+            this.createActionError = null;
+            this.createActionFieldErrors = {};
+
+            const token = document.querySelector('meta[name="csrf-token"]')?.content || '';
+            const payload = {
+                name: this.newAction.name,
+                description: this.newAction.description || null,
+                action_type: this.newAction.action_type,
+            };
+
+            if (this.newAction.action_type === 'set_temperature') {
+                payload.temperature_setpoint_c = Number(this.newAction.temperature_setpoint_c);
+            }
+
+            try {
+                const response = await fetch(this.actionStoreUrl, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Accept: 'application/json',
+                        'X-CSRF-TOKEN': token,
+                    },
+                    body: JSON.stringify(payload),
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    if (response.status === 422 && data?.errors) {
+                        this.createActionFieldErrors = data.errors;
+                        this.createActionError = Object.values(data.errors).flat()[0] || data.message || 'Please check the action fields.';
+                    } else {
+                        this.createActionError = data?.message || 'Unable to create action right now.';
+                    }
+                    return;
+                }
+
+                if (data?.action) {
+                    this.actions = [...this.actions, data.action].sort((a, b) => a.name.localeCompare(b.name));
+                    this.selectedActionId = String(data.action.id);
+                    this.actionType = data.action.action_type;
+                }
+
+                this.createActionOpen = false;
+                if (window.Alpine?.store('toasts')) {
+                    window.Alpine.store('toasts').push(`Action "${data?.action?.name || 'Action'}" created and selected.`, 'success');
+                }
+            } catch (error) {
+                this.createActionError = 'Network error while creating action. Please try again.';
+            } finally {
+                this.creatingAction = false;
+            }
         },
 
         get filteredBuildings() {

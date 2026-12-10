@@ -12,24 +12,6 @@ class ActionDefinitionController extends Controller
 {
     public function __construct(private AuditService $audit) {}
 
-    public function index(Request $request)
-    {
-        $organization = $request->attributes->get('organization');
-        $this->authorize('viewAny', ActionDefinition::class);
-
-        $actions = ActionDefinition::query()
-            ->where('organization_id', $organization->id)
-            ->withCount(['schedules', 'workflowSteps', 'runs'])
-            ->orderBy('name')
-            ->get();
-
-        return view('operations.actions.index', [
-            'organization' => $organization,
-            'actions' => $actions,
-            'types' => ActionType::options(),
-        ]);
-    }
-
     public function store(Request $request)
     {
         $organization = $request->attributes->get('organization');
@@ -39,115 +21,54 @@ class ActionDefinitionController extends Controller
 
         $action = ActionDefinition::create([
             'organization_id' => $organization->id,
-            'name' => $data['name'],
-            'description' => $data['description'] ?? null,
+            'name' => trim($data['name']),
+            'description' => isset($data['description']) && trim((string) $data['description']) !== ''
+                ? trim((string) $data['description'])
+                : null,
             'action_type' => $data['action_type'],
             'config' => $this->config($data),
             'status' => ActionDefinition::STATUS_ACTIVE,
             'created_by' => $request->user()->id,
             'updated_by' => $request->user()->id,
         ]);
-
-        $this->audit->record($organization, $request->user(), 'action_definition.created', 'action_definition', $action->id, null, $action->toArray(), $request);
-
-        return redirect()->route('operations.actions.index')->with('success', 'Action created.');
-    }
-
-    public function update(Request $request, ActionDefinition $action)
-    {
-        $this->authorize('update', $action);
-        $organization = $request->attributes->get('organization');
-
-        $data = $this->validated($request, $organization->id, $action->id);
-        $before = $action->toArray();
-
-        $action->update([
-            'name' => $data['name'],
-            'description' => $data['description'] ?? null,
-            'action_type' => $data['action_type'],
-            'config' => $this->config($data),
-            'updated_by' => $request->user()->id,
-        ]);
-
-        $this->audit->record($organization, $request->user(), 'action_definition.updated', 'action_definition', $action->id, $before, $action->fresh()->toArray(), $request);
-
-        return redirect()->route('operations.actions.index')->with('success', 'Action updated.');
-    }
-
-    public function updateStatus(Request $request, ActionDefinition $action)
-    {
-        $this->authorize('update', $action);
-        $organization = $request->attributes->get('organization');
-
-        $data = $request->validate([
-            'status' => ['required', 'in:active,inactive,archived'],
-        ]);
-
-        $before = ['status' => $action->status];
-        $action->forceFill([
-            'status' => $data['status'],
-            'updated_by' => $request->user()->id,
-        ])->save();
 
         $this->audit->record(
             $organization,
             $request->user(),
-            $data['status'] === ActionDefinition::STATUS_ARCHIVED ? 'action_definition.archived' : 'action_definition.status_updated',
+            'action_definition.created',
             'action_definition',
             $action->id,
-            $before,
-            ['status' => $action->status],
+            null,
+            $action->toArray(),
             $request,
         );
 
-        return back()->with('success', 'Action status updated to '.$action->statusLabel().'.');
-    }
+        if ($request->expectsJson()) {
+            $setpoint = $action->parameters()['temperature_setpoint_c'] ?? null;
 
-    public function duplicate(Request $request, ActionDefinition $action)
-    {
-        $this->authorize('create', ActionDefinition::class);
-        $this->authorize('view', $action);
-        $organization = $request->attributes->get('organization');
-
-        $baseName = mb_substr($action->name.' (Copy)', 0, 110);
-        $candidate = $baseName;
-        $counter = 2;
-
-        while (ActionDefinition::withTrashed()->where('organization_id', $organization->id)->where('name', $candidate)->exists()) {
-            $candidate = mb_substr($action->name." (Copy {$counter})", 0, 120);
-            $counter++;
+            return response()->json([
+                'message' => 'Action created.',
+                'action' => [
+                    'id' => $action->id,
+                    'name' => $action->name,
+                    'description' => $action->description,
+                    'action_type' => $action->action_type,
+                    'type_label' => $action->type()->label(),
+                    'temperature_setpoint_c' => $setpoint,
+                    'label' => $action->name.' · '.$action->type()->label().($setpoint !== null ? " ({$setpoint}°C)" : ''),
+                ],
+            ], 201);
         }
 
-        $copy = ActionDefinition::create([
-            'organization_id' => $organization->id,
-            'name' => $candidate,
-            'description' => $action->description,
-            'action_type' => $action->action_type,
-            'config' => $action->config,
-            'status' => ActionDefinition::STATUS_ACTIVE,
-            'created_by' => $request->user()->id,
-            'updated_by' => $request->user()->id,
-        ]);
-
-        $this->audit->record($organization, $request->user(), 'action_definition.duplicated', 'action_definition', $copy->id, ['source_id' => $action->id], $copy->toArray(), $request);
-
-        return redirect()->route('operations.actions.index')->with('success', "Action duplicated as \"{$copy->name}\".");
-    }
-
-    public function destroy(Request $request, ActionDefinition $action)
-    {
-        $this->authorize('delete', $action);
-
-        $this->audit->record($action->organization, $request->user(), 'action_definition.deleted', 'action_definition', $action->id, $action->toArray(), null, $request);
-        $action->delete();
-
-        return redirect()->route('operations.actions.index')->with('success', 'Action deleted.');
+        return redirect()
+            ->route('operations.bulk.create', ['action_definition_id' => $action->id])
+            ->with('success', 'Action created.');
     }
 
     /**
      * @return array<string, mixed>
      */
-    private function validated(Request $request, int $organizationId, ?int $ignoreId = null): array
+    private function validated(Request $request, int $organizationId): array
     {
         return $request->validate([
             'name' => [
@@ -155,8 +76,7 @@ class ActionDefinitionController extends Controller
                 'string',
                 'max:120',
                 Rule::unique('action_definitions', 'name')
-                    ->where('organization_id', $organizationId)
-                    ->ignore($ignoreId),
+                    ->where('organization_id', $organizationId),
             ],
             'description' => ['nullable', 'string', 'max:500'],
             'action_type' => ['required', Rule::in(array_column(ActionType::cases(), 'value'))],

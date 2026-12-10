@@ -8,11 +8,13 @@
 
     $class = match ($connectivity) {
         ConnectivityStatus::Online => 'badge-online',
+        ConnectivityStatus::Checking => 'badge-warning',
         ConnectivityStatus::Offline => 'badge-offline',
         default => 'badge-unknown',
     };
     $dot = match ($connectivity) {
         ConnectivityStatus::Online => 'bg-success',
+        ConnectivityStatus::Checking => 'bg-warning',
         ConnectivityStatus::Offline => 'bg-danger',
         default => 'bg-neutral',
     };

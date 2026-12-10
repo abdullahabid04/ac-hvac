@@ -95,6 +95,11 @@ class AcFilterService
 
         if ($filters['connectivity'] === 'online') {
             $query->whereHas('currentAssignment.device', fn ($q) => $q->where('status', 'active')->where('last_seen_at', '>=', $onlineThreshold));
+        } elseif ($filters['connectivity'] === 'checking') {
+            $query->whereHas('currentAssignment.device', fn ($q) => $q->where('status', 'active')
+                ->whereNotNull('last_seen_at')
+                ->where('last_seen_at', '<', $onlineThreshold)
+                ->where('last_seen_at', '>=', $offlineThreshold));
         } elseif ($filters['connectivity'] === 'offline') {
             $query->whereHas('currentAssignment.device', fn ($q) => $q->where(function ($d) use ($offlineThreshold) {
                 $d->whereIn('status', ['revoked', 'suspended', 'unprovisioned'])

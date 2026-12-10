@@ -215,6 +215,7 @@ class ManagerController extends ApiController
     {
         $this->authorizeAc($request, $ac);
         $command = $this->commands->create($request->attributes->get('organization'), $ac, $request->validated(), $request->user());
+        $this->commands->recordDesiredState($ac, $command->desired_state ?? []);
 
         return $this->ok($this->commandPayload($command), ['delivery' => 'queued_pending_device_poll'], 201);
     }
@@ -471,15 +472,30 @@ class ManagerController extends ApiController
                 'temperature_max_c' => $ac->irProfileVersion->temperature_max_c,
                 'temperature_step_c' => (float) $ac->irProfileVersion->temperature_step_c,
             ] : null,
-            'state' => $snapshot ? [
-                'power_state' => $snapshot->power_state->value,
-                'power_state_label' => $snapshot->power_state->label(),
-                'temperature_setpoint_c' => $snapshot->temperature_setpoint_c,
-                'quality' => $snapshot->quality->value,
-                'source' => $snapshot->source,
-                'observed_at' => $snapshot->observed_at?->toIso8601String(),
-                'stale' => $snapshot->isStale(),
-            ] : ['power_state' => 'unknown', 'power_state_label' => 'Unknown', 'temperature_setpoint_c' => null, 'quality' => 'unknown', 'stale' => true],
+            'state' => (function () use ($ac, $snapshot) {
+                $presented = $ac->presentedPowerState();
+
+                return $snapshot ? [
+                    'power_state' => $snapshot->power_state->value,
+                    'power_state_label' => $snapshot->power_state->label(),
+                    'presentation_label' => $presented['label'],
+                    'is_available_for_confirmation' => $presented['is_available'],
+                    'temperature_setpoint_c' => $snapshot->temperature_setpoint_c,
+                    'quality' => $snapshot->quality->value,
+                    'source' => $snapshot->source,
+                    'observed_at' => $snapshot->observed_at?->toIso8601String(),
+                    'stale' => $presented['is_stale'],
+                ] : [
+                    'power_state' => 'unknown',
+                    'power_state_label' => 'Unknown',
+                    'presentation_label' => $presented['label'],
+                    'is_available_for_confirmation' => false,
+                    'temperature_setpoint_c' => null,
+                    'quality' => 'unknown',
+                    'observed_at' => null,
+                    'stale' => true,
+                ];
+            })(),
             'desired_state' => [
                 'power_state' => $ac->desiredPowerState(),
                 'temperature_setpoint_c' => $ac->desiredTemperatureSetpointC(),

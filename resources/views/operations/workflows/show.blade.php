@@ -162,7 +162,7 @@
                                 @endforeach
                             </select>
                             @if ($actions->isEmpty())
-                                <p class="mt-1 text-[10px] text-danger">Create an active action in the catalogue first.</p>
+                                <p class="mt-1 text-[10px] text-danger">No active actions yet. <a href="{{ route('operations.bulk.create') }}" class="font-semibold underline">Create one from Bulk Operations</a> first.</p>
                             @endif
                         </div>
 

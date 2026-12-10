@@ -77,12 +77,7 @@ Route::middleware(['auth', 'organization'])->group(function () {
         Route::post('/groups/{group}/members/remove', [AcGroupController::class, 'removeMembers'])->name('groups.members.remove-many');
         Route::delete('/groups/{group}/members/{ac}', [AcGroupController::class, 'removeMember'])->name('groups.members.destroy');
 
-        Route::get('/actions', [ActionDefinitionController::class, 'index'])->name('actions.index');
         Route::post('/actions', [ActionDefinitionController::class, 'store'])->name('actions.store');
-        Route::put('/actions/{action}', [ActionDefinitionController::class, 'update'])->name('actions.update');
-        Route::post('/actions/{action}/status', [ActionDefinitionController::class, 'updateStatus'])->name('actions.status');
-        Route::post('/actions/{action}/duplicate', [ActionDefinitionController::class, 'duplicate'])->name('actions.duplicate');
-        Route::delete('/actions/{action}', [ActionDefinitionController::class, 'destroy'])->name('actions.destroy');
 
         Route::get('/workflows', [WorkflowController::class, 'index'])->name('workflows.index');
         Route::post('/workflows', [WorkflowController::class, 'store'])->name('workflows.store');

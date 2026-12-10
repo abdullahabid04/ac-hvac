@@ -7,6 +7,7 @@ use App\Enums\NotificationSeverity;
 use App\Models\Device;
 use App\Models\GlobalPollingSetting;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 class DeviceHealthService
 {
@@ -17,16 +18,39 @@ class DeviceHealthService
 
     public function recordHeartbeat(Device $device, array $data, ?Carbon $occurredAt = null): void
     {
-        $wasOffline = $device->offline_notified_at !== null;
+        $heartbeatAt = ($occurredAt ?? now())->copy();
+        $reconnected = false;
 
-        $device->update([
-            'last_seen_at' => $occurredAt ?? now(),
-            'offline_notified_at' => null,
-            'firmware_version' => $data['firmware_version'] ?? $device->firmware_version,
-            'wifi_rssi_dbm' => $data['wifi_rssi_dbmm'] ?? $data['wifi_rssi_dbm'] ?? $device->wifi_rssi_dbm,
-        ]);
+        DB::transaction(function () use ($device, $data, $heartbeatAt, &$reconnected) {
+            /** @var Device|null $locked */
+            $locked = Device::query()->whereKey($device->id)->lockForUpdate()->first();
 
-        if ($wasOffline) {
+            if (! $locked) {
+                return;
+            }
+
+            // Monotonic guard: a delayed or out-of-order heartbeat must never
+            // move last_seen_at backwards or clobber a newer valid heartbeat.
+            $existingLastSeen = $locked->last_seen_at;
+            $isOlder = $existingLastSeen !== null && $heartbeatAt->lt($existingLastSeen);
+
+            if ($isOlder) {
+                return;
+            }
+
+            $reconnected = $locked->offline_notified_at !== null;
+
+            $locked->update([
+                'last_seen_at' => $heartbeatAt,
+                'offline_notified_at' => null,
+                'firmware_version' => $data['firmware_version'] ?? $locked->firmware_version,
+                'wifi_rssi_dbm' => $data['wifi_rssi_dbmm'] ?? $data['wifi_rssi_dbm'] ?? $locked->wifi_rssi_dbm,
+            ]);
+        });
+
+        $device->refresh();
+
+        if ($reconnected) {
             $ac = $device->acUnit();
             $this->notifications->notify(
                 $device->organization,
@@ -52,12 +76,13 @@ class DeviceHealthService
         }
     }
 
-    public function detectOfflineDevices(): int
+    public function detectOfflineDevices(?Carbon $now = null): int
     {
         // Offline is reached only after TWO complete missed intervals.
-        // The global polling interval is stored in SECONDS.
+        // The global polling interval is stored in SECONDS (30–600s).
+        $now = $now ? $now->copy() : now();
         $interval = (int) GlobalPollingSetting::getInterval();
-        $threshold = now()->subSeconds($interval * 2);
+        $threshold = $now->copy()->subSeconds($interval * 2);
 
         $devices = Device::query()
             ->whereIn('status', ['active'])
@@ -70,20 +95,22 @@ class DeviceHealthService
         $flagged = 0;
 
         foreach ($devices as $device) {
-            // Re-check against fresh data so a heartbeat that arrived after the
-            // query cannot be overwritten by this (older) monitoring pass.
-            $stillStale = Device::query()
+            // Atomic conditional update guarantees a concurrent valid heartbeat
+            // arriving after the initial SELECT can never be clobbered by a
+            // stale offline-detection pass.
+            $updated = Device::query()
                 ->whereKey($device->id)
+                ->where('status', 'active')
                 ->whereNull('offline_notified_at')
                 ->whereNotNull('last_seen_at')
                 ->where('last_seen_at', '<', $threshold)
-                ->exists();
+                ->update(['offline_notified_at' => $now]);
 
-            if (! $stillStale) {
+            if ($updated === 0) {
                 continue;
             }
 
-            $device->update(['offline_notified_at' => now()]);
+            $device->offline_notified_at = $now;
             $flagged++;
             $ac = $device->acUnit();
 

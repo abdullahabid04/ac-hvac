@@ -13,22 +13,23 @@
 
 ---
 
-## 2. Live Test Execution Report (Updated 2026-12-08 after Operations Implementation)
+## 2. Live Test Execution Report (Updated 2026-12-10 after Device State Management Implementation)
 
 **Command:** `php vendor/bin/phpunit --testdox` (executed against isolated `ac_hvac_test`)  
 **Exit Code:** `0`  
-**Result:** **`OK (54 tests, 242 assertions)`** in `23.667s` (Memory: `68.00 MB`)
+**Result:** **`OK (62 tests, 362 assertions)`** in `23.414s` (Memory: `70.00 MB`)
 
-*(Historical baseline before Operations implementation: 34 tests, 81 assertions, 0 unit tests, 0 Operations tests.)*
+*(Previous baselines: 56 tests / 273 assertions after Bulk Ops UX simplification; 54 tests / 242 assertions after Operations implementation; 34 tests / 81 assertions initial baseline.)*
 
 | Suite / File | Tests | Passed | Failed | Key Coverage |
 |---|---:|---:|---:|---|
-| `tests/Unit/SchedulePlannerTest.php` *(NEW)* | 6 | 6 | 0 | Once/daily/weekly/monthly arithmetic, UTC conversion, DST preservation, Feb 28 clamping, deterministic `occurrenceKey` |
-| `tests/Feature/Operations/AcGroupsAndTargetsTest.php` *(NEW)* | 2 | 2 | 0 | Group CRUD, cross-location membership, multi-remove, archive, live AJAX target preview, dynamic membership vs immutable snapshot |
-| `tests/Feature/Operations/ActionCatalogueAndWorkflowsTest.php` *(NEW)* | 3 | 3 | 0 | Action CRUD/duplicate/status/unique-name, workflow duplicate/step edit/reorder, immutable `config_snapshot` execution after delete, `stop_on_failure` |
-| `tests/Feature/Operations/BulkExecutionHeartbeatAndRetryTest.php` *(NEW)* | 3 | 3 | 0 | Multi-AC independent commands (B1), sync publish (A3), unified heartbeat delivery + opposite report stays pending + confirmation, auto/manual retries & safeguards, temp supersession |
-| `tests/Feature/Operations/SchedulingAndTimezoneTest.php` *(NEW)* | 4 | 4 | 0 | Past `once` rejected, `MisfirePolicy::Skip` + no catch-up burst, org timezone change recalculation, dynamic scheduled group targeting |
-| `tests/Feature/Operations/OperationsEndToEndAndReportingTest.php` *(NEW)* | 2 | 2 | 0 | Full E2E bulk group → heartbeat → CSV/PDF reports → per-AC history; full E2E scheduled workflow → transient failure → auto-retry → completion → reports |
+| `tests/Unit/SchedulePlannerTest.php` | 6 | 6 | 0 | Once/daily/weekly/monthly arithmetic, UTC conversion, DST preservation, Feb 28 clamping, deterministic `occurrenceKey` |
+| `tests/Feature/DeviceStateManagementTest.php` *(NEW)* | 6 | 6 | 0 | Connectivity `Online`/`Checking`/`Offline` exact `T`/`2T` boundaries (`30s`/`300s`/`600s`), immediate recovery, unsynced clock & monotonic heartbeat protection, atomic offline detection + 5-min cron granularity, `presentedPowerState()` matrix, offline supersession & temperature retention, AC cards/details & `checking` filter |
+| `tests/Feature/Operations/AcGroupsAndTargetsTest.php` | 2 | 2 | 0 | Group CRUD, cross-location membership, multi-remove, archive, live AJAX target preview, dynamic membership vs immutable snapshot |
+| `tests/Feature/Operations/ActionCatalogueAndWorkflowsTest.php` | 5 | 5 | 0 | Standalone Action Catalogue routes removed (405/404), inline JSON/form action creation & validation (duplicate name, setpoint bounds), Bulk Ops empty state/preselection/execution, inactive action workflow guard, workflow duplicate/step edit, immutable `config_snapshot` execution after delete, `stop_on_failure` |
+| `tests/Feature/Operations/BulkExecutionHeartbeatAndRetryTest.php` | 3 | 3 | 0 | Multi-AC independent commands (B1), sync publish (A3), unified heartbeat delivery + opposite report stays pending + confirmation, auto/manual retries & safeguards, temp supersession |
+| `tests/Feature/Operations/SchedulingAndTimezoneTest.php` | 4 | 4 | 0 | Past `once` rejected, `MisfirePolicy::Skip` + no catch-up burst, org timezone change recalculation, dynamic scheduled group targeting |
+| `tests/Feature/Operations/OperationsEndToEndAndReportingTest.php` | 2 | 2 | 0 | Full E2E bulk group → heartbeat → CSV/PDF reports → per-AC history; full E2E scheduled workflow → transient failure → auto-retry → completion → reports |
 | `tests/Feature/AcTest.php` | 6 | 6 | 0 | Inventory render, AC details tabs, AC create, unvalidated profile control guard, command lifecycle, invalid setpoint 422 |
 | `tests/Feature/AnalyticsTest.php` | 2 | 2 | 0 | `/analytics` render, manual `AcDailyUsage` row render (smoke only) |
 | `tests/Feature/AuthTest.php` | 5 | 5 | 0 | Login page, valid login redirect, invalid password, logout auth guard, guest redirect |
@@ -37,7 +38,7 @@
 | `tests/Feature/PolicyTest.php` | 5 | 5 | 0 | Default disabled, org override, AC override, org→space inheritance, `/settings/policy` update |
 | `tests/Feature/ReportsTest.php` | 4 | 4 | 0 | PDF generation, CSV generation, download, cross-org 404 |
 | `tests/Feature/TenantIsolationTest.php` | 3 | 3 | 0 | Cross-org AC show 403, scoped inventory, cross-org command 403 |
-| **Total** | **54** | **54** | **0** | **Operations module fully covered; Locations, Manager API & Analytics unit tests remain deferred** |
+| **Total** | **62** | **62** | **0** | **Device state management, Operations module & core portal covered; Locations, Manager API & Analytics unit tests remain deferred** |
 
 ---
 

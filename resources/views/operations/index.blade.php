@@ -43,11 +43,11 @@
             </span>
             <x-icon name="chevron-right" :size="15" class="text-muted" />
         </a>
-        <a href="{{ route('operations.actions.index') }}" class="nav-card">
+        <a href="{{ route('operations.bulk.create') }}" class="nav-card">
             <span class="icon-tile bg-blue-50 text-blue-600"><x-icon name="command" :size="17" /></span>
             <span class="flex-1">
-                <span class="block text-[12px] font-semibold text-ink">Action catalogue</span>
-                <span class="block text-[10px] text-muted">{{ $actionCount }} reusable action(s)</span>
+                <span class="block text-[12px] font-semibold text-ink">Bulk action</span>
+                <span class="block text-[10px] text-muted">Run on groups, filters or ACs</span>
             </span>
             <x-icon name="chevron-right" :size="15" class="text-muted" />
         </a>

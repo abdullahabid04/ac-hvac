@@ -10,7 +10,7 @@
 
     <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
         <a href="{{ route('operations.index') }}" class="btn btn-ghost btn-sm h-[34px]"><x-icon name="arrow-left" :size="13" /> Operations</a>
-        <a href="{{ route('operations.actions.index') }}" class="btn btn-secondary btn-sm h-[34px]"><x-icon name="command" :size="13" /> Action catalogue</a>
+        <a href="{{ route('operations.bulk.create') }}" class="btn btn-secondary btn-sm h-[34px]"><x-icon name="sparkles" :size="13" /> Bulk action</a>
     </div>
 
     <div class="grid gap-4 xl:grid-cols-[1fr_360px]">

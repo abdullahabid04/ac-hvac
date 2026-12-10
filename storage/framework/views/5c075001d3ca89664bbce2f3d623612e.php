@@ -177,7 +177,8 @@
             <?php $__currentLoopData = $acs; $__env->addLoop($__currentLoopData); foreach($__currentLoopData as $ac): $__env->incrementLoopIndices(); $loop = $__env->getLastLoop(); ?>
                         <?php
                             $snapshot = $ac->stateSnapshot;
-                            $stale = $snapshot?->isStale() ?? true;
+                            $presented = $ac->presentedPowerState();
+                            $connectivity = $presented['connectivity'];
                             $device = $ac->currentAssignment?->device;
                             $profile = $ac->irProfileVersion;
                             $canControl = $ac->supportsProfileControl() && $device;
@@ -190,8 +191,17 @@
                             $cmdUrl = route('acs.commands.store', $ac);
                             $pollUrl = route('commands.show', ['command' => '__COMMAND__']);
                             $obsAt = $snapshot?->observed_at?->toIso8601String() ?? '';
-                            $deviceStatusClass = 'ac-list-chip-small-' . ($device?->connectivity()->value ?? 'unknown');
-                            $deviceStatusText = $device?->connectivity()->label() ?? 'Unknown';
+                            $deviceStatusClass = 'ac-list-chip-small-' . $connectivity->value;
+                            $deviceStatusText = $device ? $connectivity->label() : 'Unknown';
+                            $reportedStateLabel = $presented['label'];
+                            $reportedStateClass = match ($presented['tone']) {
+                                'on' => 'bg-success-soft text-[#0d8c4e]',
+                                'off' => 'bg-[#f0f4f8] text-neutral',
+                                'stale', 'unavailable' => 'bg-warning-soft text-[#b77405]',
+                                default => 'bg-[#f0f4f8] text-neutral',
+                            };
+                            $hbRel = $device?->last_seen_at ? 'HB '.\App\Support\Format::relative($device->last_seen_at) : 'No heartbeat';
+                            $stateRel = \App\Support\Format::relative($snapshot?->observed_at);
                         ?>
             <article x-data="acControl" x-init="config = {
                 acId: <?php echo e($ac->id); ?>,
@@ -206,8 +216,10 @@
                 step: <?php echo e($stepVal); ?>,
                 canControl: <?php echo e($canControl ? 'true' : 'false'); ?>,
                 pollingInterval: <?php echo e($filters['pollingInterval'] ?? 30); ?>,
+                stateStaleMinutes: <?php echo e((int) config('hvac.state_stale_after_minutes', 5)); ?>,
+                deviceStatus: '<?php echo e($device?->status ?? ''); ?>',
                 lastSeenAt: '<?php echo e($device?->last_seen_at?->toIso8601String() ?? ''); ?>',
-                deviceOnline: <?php echo e($ac->connectivity() === \App\Enums\ConnectivityStatus::Online ? 'true' : 'false'); ?>,
+                deviceOnline: <?php echo e($connectivity === \App\Enums\ConnectivityStatus::Online ? 'true' : 'false'); ?>,
                 observedAt: '<?php echo e($obsAt); ?>',
                 quality: '<?php echo e($qualityVal); ?>'
             }; init()"
@@ -302,12 +314,13 @@
                             </button>
                         </div>
                     </div>
-                    <div class="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3 min-w-[110px]">
-                        <span class="ac-list-chip-small <?php echo e($deviceStatusClass); ?>"><?php echo e($deviceStatusText); ?></span>
+                    <div class="flex flex-col sm:flex-row items-start sm:items-center gap-1.5 sm:gap-2 min-w-[140px]">
+                        <span class="ac-list-chip-small <?php echo e($deviceStatusClass); ?>" :class="connectivityChipClass" x-text="connectivityLabel"><?php echo e($deviceStatusText); ?></span>
+                        <span class="power-status-chip <?php echo e($reportedStateClass); ?> text-[9px] font-semibold px-2 py-0.5 rounded-full" :class="reportedStateChipClass" x-text="reportedStateLabel" :title="freshnessTooltip"><?php echo e($reportedStateLabel); ?></span>
                     </div>
 
-                    <div class="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3 min-w-[80px] text-right sm:text-right">
-                        <span class="text-[9px] text-muted"><span x-text="lastUpdatedLabel"><?php echo e(\App\Support\Format::relative($snapshot?->observed_at)); ?></span><template x-if="nextUpdateSeconds !== null"><span> · next <span x-text="nextUpdateSeconds"></span>s</span></template></span>
+                    <div class="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3 min-w-[95px] text-right sm:text-right">
+                        <span class="text-[9px] text-muted" :title="freshnessTooltip" title="Last heartbeat: <?php echo e(\App\Support\Format::relative($device?->last_seen_at)); ?> · Last confirmed AC state: <?php echo e($stateRel); ?>"><span x-text="lastUpdatedLabel"><?php echo e($hbRel); ?></span><template x-if="nextUpdateSeconds !== null"><span> · next <span x-text="nextUpdateSeconds"></span>s</span></template></span>
                     </div>
 
                     <div class="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3 min-w-[70px]">
@@ -343,7 +356,8 @@
         <?php $__currentLoopData = $acs; $__env->addLoop($__currentLoopData); foreach($__currentLoopData as $ac): $__env->incrementLoopIndices(); $loop = $__env->getLastLoop(); ?>
             <?php
                 $snapshot = $ac->stateSnapshot;
-                $stale = $snapshot?->isStale() ?? true;
+                $presented = $ac->presentedPowerState();
+                $connectivity = $presented['connectivity'];
                 $device = $ac->currentAssignment?->device;
                 $profile = $ac->irProfileVersion;
                 $canControl = $ac->supportsProfileControl() && $device;
@@ -357,20 +371,17 @@
                 $minVal = $profile?->temperature_min_c ?? 16;
                 $maxVal = $profile?->temperature_max_c ?? 30;
                 $stepVal = (float) ($profile?->temperature_step_c ?? 1);
-                // Use the single authoritative connectivity calculation so the grid
-                // and table views (and the device API) always agree.
-                $connectivity = $device?->connectivity() ?? \App\Enums\ConnectivityStatus::Unknown;
                 $deviceStatusClass = 'ac-list-chip-small-' . $connectivity->value;
                 $deviceStatusText = $device ? $connectivity->label() : 'Unknown';
-                // Reported/actual AC state presentation depends on connectivity:
-                // Checking -> Unavailable, Offline -> keep last confirmed state.
-                if ($connectivity === \App\Enums\ConnectivityStatus::Checking) {
-                    $reportedStateLabel = 'Unavailable';
-                } elseif ($connectivity === \App\Enums\ConnectivityStatus::Offline) {
-                    $reportedStateLabel = $powerVal === 'known_on' ? 'ON' : ($powerVal === 'known_off' ? 'OFF' : 'Unknown');
-                } else {
-                    $reportedStateLabel = ($stale ? 'Stale ' : '') . ($powerVal === 'known_on' ? 'ON' : ($powerVal === 'known_off' ? 'OFF' : 'Unknown'));
-                }
+                $reportedStateLabel = $presented['label'];
+                $reportedStateClass = match ($presented['tone']) {
+                    'on' => 'bg-success-soft text-[#0d8c4e]',
+                    'off' => 'bg-[#f0f4f8] text-neutral',
+                    'stale', 'unavailable' => 'bg-warning-soft text-[#b77405]',
+                    default => 'bg-[#f0f4f8] text-neutral',
+                };
+                $hbRel = $device?->last_seen_at ? 'HB '.\App\Support\Format::relative($device->last_seen_at) : 'No heartbeat';
+                $stateRel = \App\Support\Format::relative($snapshot?->observed_at);
             ?>
             <article x-data="acControl" x-init="config = {
                 acId: <?php echo e($ac->id); ?>,
@@ -385,8 +396,10 @@
                 step: <?php echo e($stepVal); ?>,
                 canControl: <?php echo e($canControl ? 'true' : 'false'); ?>,
                 pollingInterval: <?php echo e($filters['pollingInterval'] ?? 30); ?>,
+                stateStaleMinutes: <?php echo e((int) config('hvac.state_stale_after_minutes', 5)); ?>,
+                deviceStatus: '<?php echo e($device?->status ?? ''); ?>',
                 lastSeenAt: '<?php echo e($device?->last_seen_at?->toIso8601String() ?? ''); ?>',
-                deviceOnline: <?php echo e($ac->connectivity() === \App\Enums\ConnectivityStatus::Online ? 'true' : 'false'); ?>,
+                deviceOnline: <?php echo e($connectivity === \App\Enums\ConnectivityStatus::Online ? 'true' : 'false'); ?>,
                 observedAt: '<?php echo e($obsAt); ?>',
                 quality: '<?php echo e($qualityVal); ?>'
             }; init()"
@@ -542,13 +555,13 @@
                         </div>
                     </div>
 
-                    <div class="mt-2 flex items-center justify-between gap-2">
-                        <span class="ac-list-chip-small <?php echo e($deviceStatusClass); ?>"><?php echo e($deviceStatusText); ?></span>
-                        <span class="power-status-chip <?php echo e($powerVal === 'known_on' ? 'bg-success-soft text-[#0d8c4e]' : ($powerVal === 'known_off' ? 'bg-[#f0f4f8] text-neutral' : 'bg-warning-soft text-[#b77405]')); ?> text-[9px] font-semibold px-2 py-0.5 rounded-full">
+                    <div class="mt-2 flex items-center justify-between gap-1.5">
+                        <span class="ac-list-chip-small <?php echo e($deviceStatusClass); ?>" :class="connectivityChipClass" x-text="connectivityLabel"><?php echo e($deviceStatusText); ?></span>
+                        <span class="power-status-chip <?php echo e($reportedStateClass); ?> text-[9px] font-semibold px-2 py-0.5 rounded-full" :class="reportedStateChipClass" x-text="reportedStateLabel" :title="freshnessTooltip">
                             <?php echo e($reportedStateLabel); ?>
 
                         </span>
-                        <span class="text-[9px] text-muted"><span x-text="lastUpdatedLabel"><?php echo e(\App\Support\Format::relative($snapshot?->observed_at)); ?></span><template x-if="nextUpdateSeconds !== null"><span> · next <span x-text="nextUpdateSeconds"></span>s</span></template></span>
+                        <span class="text-[9px] text-muted truncate" :title="freshnessTooltip" title="Last heartbeat: <?php echo e(\App\Support\Format::relative($device?->last_seen_at)); ?> · Last confirmed AC state: <?php echo e($stateRel); ?>"><span x-text="lastUpdatedLabel"><?php echo e($hbRel); ?></span><template x-if="nextUpdateSeconds !== null"><span> · next <span x-text="nextUpdateSeconds"></span>s</span></template></span>
                     </div>
                 </div>
 

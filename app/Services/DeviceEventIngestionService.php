@@ -155,7 +155,11 @@ class DeviceEventIngestionService
 
     private function processHeartbeat(Device $device, array $message, DeviceEvent $event, Carbon $occurredAt): string
     {
-        $this->deviceHealth->recordHeartbeat($device, $message, $occurredAt);
+        // Always record connectivity liveness using the server receipt timestamp
+        // so unsynced ESP32/ESP8266 RTC/NTP clocks (e.g. 2026-01-01 fallback)
+        // cannot poison devices.last_seen_at. The raw device occurred_at remains
+        // preserved on DeviceEvent.device_occurred_at.
+        $this->deviceHealth->recordHeartbeat($device, $message, $event->server_received_at ?? now());
 
         return 'processed';
     }

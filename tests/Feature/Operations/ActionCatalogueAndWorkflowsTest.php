@@ -68,46 +68,119 @@ class ActionCatalogueAndWorkflowsTest extends TestCase
         return $ac;
     }
 
-    public function test_action_catalogue_crud_duplicate_status_and_duplicate_name_validation(): void
+    public function test_standalone_action_catalogue_routes_are_removed(): void
+    {
+        [$org, $user] = $this->createOrgAdmin();
+        $action = ActionDefinition::create([
+            'organization_id' => $org->id,
+            'name' => 'Existing Power ON',
+            'action_type' => 'turn_on',
+            'config' => [],
+            'status' => ActionDefinition::STATUS_ACTIVE,
+        ]);
+
+        // GET /operations/actions is removed (POST /operations/actions remains -> 405)
+        $this->actingAs($user)->get('/operations/actions')->assertStatus(405);
+        $this->actingAs($user)->put("/operations/actions/{$action->id}", [
+            'name' => 'Renamed',
+            'action_type' => 'turn_on',
+        ])->assertStatus(404);
+        $this->actingAs($user)->post("/operations/actions/{$action->id}/status", [
+            'status' => ActionDefinition::STATUS_INACTIVE,
+        ])->assertStatus(404);
+        $this->actingAs($user)->post("/operations/actions/{$action->id}/duplicate")->assertStatus(404);
+        $this->actingAs($user)->delete("/operations/actions/{$action->id}")->assertStatus(404);
+    }
+
+    public function test_inline_action_creation_json_validation_and_redirect_behavior(): void
     {
         [$org, $user] = $this->createOrgAdmin();
 
-        $this->actingAs($user)
-            ->post('/operations/actions', [
+        // AJAX JSON creation for set_temperature
+        $response = $this->actingAs($user)
+            ->postJson('/operations/actions', [
                 'name' => 'Cool 22',
+                'description' => 'Standard daytime cooling',
                 'action_type' => 'set_temperature',
                 'temperature_setpoint_c' => 22,
             ])
-            ->assertRedirect();
+            ->assertStatus(201)
+            ->assertJsonPath('action.name', 'Cool 22')
+            ->assertJsonPath('action.action_type', 'set_temperature')
+            ->assertJsonPath('action.temperature_setpoint_c', 22)
+            ->assertJsonPath('action.description', 'Standard daytime cooling');
 
-        // Duplicate name rejected with 422 / session error instead of raw SQL exception
+        $createdId = $response->json('action.id');
+        $this->assertNotNull($createdId);
+
+        // AJAX JSON creation for turn_on and turn_off
         $this->actingAs($user)
-            ->post('/operations/actions', [
+            ->postJson('/operations/actions', [
+                'name' => 'All Power ON',
+                'action_type' => 'turn_on',
+            ])
+            ->assertStatus(201)
+            ->assertJsonPath('action.action_type', 'turn_on')
+            ->assertJsonPath('action.temperature_setpoint_c', null);
+
+        $this->actingAs($user)
+            ->postJson('/operations/actions', [
+                'name' => 'All Power OFF',
+                'action_type' => 'turn_off',
+            ])
+            ->assertStatus(201)
+            ->assertJsonPath('action.action_type', 'turn_off');
+
+        // Duplicate name rejected with 422 JSON validation error
+        $this->actingAs($user)
+            ->postJson('/operations/actions', [
                 'name' => 'Cool 22',
                 'action_type' => 'turn_on',
             ])
-            ->assertSessionHasErrors('name');
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['name']);
 
-        $action = ActionDefinition::where('organization_id', $org->id)->where('name', 'Cool 22')->firstOrFail();
-
-        // Duplicate action
+        // Missing or out-of-range temperature rejected for set_temperature
         $this->actingAs($user)
-            ->post("/operations/actions/{$action->id}/duplicate")
-            ->assertRedirect();
+            ->postJson('/operations/actions', [
+                'name' => 'Missing Temp',
+                'action_type' => 'set_temperature',
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['temperature_setpoint_c']);
 
-        $this->assertDatabaseHas('action_definitions', [
+        $this->actingAs($user)
+            ->postJson('/operations/actions', [
+                'name' => 'Too Cold',
+                'action_type' => 'set_temperature',
+                'temperature_setpoint_c' => 5,
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['temperature_setpoint_c']);
+
+        // Non-JSON form submission redirects to Bulk Operations with newly created action selected
+        $formResponse = $this->actingAs($user)
+            ->post('/operations/actions', [
+                'name' => 'Eco 25',
+                'action_type' => 'set_temperature',
+                'temperature_setpoint_c' => 25,
+            ]);
+
+        $ecoAction = ActionDefinition::where('organization_id', $org->id)
+            ->where('name', 'Eco 25')
+            ->firstOrFail();
+
+        $formResponse->assertRedirect(route('operations.bulk.create', ['action_definition_id' => $ecoAction->id]));
+
+        // Inactive action (persisted in DB) still cannot be added to a workflow step
+        $inactiveAction = ActionDefinition::create([
             'organization_id' => $org->id,
-            'name' => 'Cool 22 (Copy)',
+            'name' => 'Archived Cool',
+            'action_type' => 'turn_on',
+            'config' => [],
+            'status' => ActionDefinition::STATUS_INACTIVE,
         ]);
 
-        // Disable action
-        $this->actingAs($user)
-            ->post("/operations/actions/{$action->id}/status", ['status' => ActionDefinition::STATUS_INACTIVE])
-            ->assertRedirect();
-
-        $this->assertSame(ActionDefinition::STATUS_INACTIVE, $action->fresh()->status);
-
-        // Inactive action cannot be added to a workflow step
         $workflow = Workflow::create([
             'organization_id' => $org->id,
             'name' => 'Morning',
@@ -119,11 +192,59 @@ class ActionCatalogueAndWorkflowsTest extends TestCase
         $this->actingAs($user)
             ->post("/operations/workflows/{$workflow->id}/steps", [
                 'step_type' => 'action',
-                'action_definition_id' => $action->id,
+                'action_definition_id' => $inactiveAction->id,
                 'target_type' => TargetType::Manual->value,
                 'ac_unit_ids' => [1],
             ])
             ->assertSessionHasErrors('action_definition_id');
+    }
+
+    public function test_bulk_operations_page_empty_state_inline_modal_and_preselection(): void
+    {
+        [$org, $user] = $this->createOrgAdmin();
+        $ac = $this->createAc($org, 'AC-BULK-UX-01');
+
+        // Empty state when organization has no actions yet
+        $this->actingAs($user)
+            ->get('/operations/bulk')
+            ->assertOk()
+            ->assertSee('No actions available')
+            ->assertSee('Create action')
+            ->assertSee('Before you start')
+            ->assertDontSee('Action catalogue');
+
+        // Create an action and verify preselection via query param + bulk execution
+        $action = ActionDefinition::create([
+            'organization_id' => $org->id,
+            'name' => 'Office 23C',
+            'action_type' => 'set_temperature',
+            'config' => ['temperature_setpoint_c' => 23],
+            'status' => ActionDefinition::STATUS_ACTIVE,
+        ]);
+
+        $this->actingAs($user)
+            ->get("/operations/bulk?action_definition_id={$action->id}")
+            ->assertOk()
+            ->assertSee('Office 23C')
+            ->assertSee('Start bulk action');
+
+        // Execute bulk operation using the created temperature action
+        $this->actingAs($user)
+            ->post('/operations/bulk', [
+                'action_definition_id' => $action->id,
+                'target_type' => TargetType::Manual->value,
+                'ac_unit_ids' => [$ac->id],
+            ])
+            ->assertRedirect();
+
+        $this->assertDatabaseHas('execution_runs', [
+            'organization_id' => $org->id,
+            'action_definition_id' => $action->id,
+        ]);
+        $this->assertDatabaseHas('execution_items', [
+            'organization_id' => $org->id,
+            'ac_unit_id' => $ac->id,
+        ]);
     }
 
     public function test_workflow_duplication_step_edit_reorder_and_immutable_snapshot_execution(): void

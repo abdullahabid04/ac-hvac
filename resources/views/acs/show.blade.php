@@ -6,11 +6,13 @@
 @section('content')
     @php
         $snapshot = $ac->stateSnapshot;
-        $stale = $snapshot?->isStale() ?? true;
+        $presented = $ac->presentedPowerState();
+        $connectivity = $presented['connectivity'];
+        $stale = $presented['is_stale'];
         $device = $ac->currentAssignment?->device;
-        $stateColor = $snapshot?->power_state === \App\Enums\PowerState::KnownOn && ! $stale
+        $stateColor = $presented['tone'] === 'on'
             ? 'text-[#0d8c4e]'
-            : 'text-ink';
+            : ($presented['tone'] === 'stale' || $presented['tone'] === 'unavailable' ? 'text-[#b77405]' : 'text-ink');
 
         $formatHistoryValue = function ($value, string $field) {
             if (is_array($value)) {
@@ -88,8 +90,9 @@
                     </div>
                 </div>
                 <div class="flex flex-col items-end gap-1">
-                    <x-connectivity-badge :status="$ac->connectivity()" />
-                    <span class="text-[10px] text-muted">Last update {{ \App\Support\Format::relative($snapshot?->observed_at) }}</span>
+                    <x-connectivity-badge :status="$connectivity" />
+                    <span class="text-[10px] text-muted">Last heartbeat {{ \App\Support\Format::relative($device?->last_seen_at) }}</span>
+                    <span class="text-[10px] text-muted">Last confirmed state {{ \App\Support\Format::relative($snapshot?->observed_at) }}</span>
                 </div>
             </div>
         </div>
@@ -112,10 +115,18 @@
                 <p class="filter-label">Reported state</p>
                 <p class="mt-1.5 flex items-center gap-2 text-[20px] font-bold leading-none {{ $stateColor }}">
                     <x-icon name="power" :size="18" />
-                    {{ $snapshot?->power_state?->shortLabel() ?? 'Unknown' }}
+                    {{ $presented['label'] }}
                 </p>
                 <p class="mt-1 text-[10px] text-muted">
-                    {{ $stale ? 'Stale — not confirmed OFF' : 'Quality: '.($snapshot?->quality?->label() ?? 'Unknown') }}
+                    @if ($connectivity === \App\Enums\ConnectivityStatus::Checking)
+                        Device checking — current AC state unavailable
+                    @elseif ($connectivity === \App\Enums\ConnectivityStatus::Offline)
+                        Device offline — last confirmed state retained, not assumed OFF
+                    @elseif ($stale)
+                        Stale — not assumed OFF
+                    @else
+                        Quality: {{ $snapshot?->quality?->label() ?? 'Unknown' }}
+                    @endif
                 </p>
             </div>
             <div class="stat-card">

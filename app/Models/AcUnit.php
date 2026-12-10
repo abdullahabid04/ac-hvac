@@ -105,9 +105,123 @@ class AcUnit extends Model
         return $this->stateSnapshot?->power_state ?? PowerState::Unknown;
     }
 
-    public function connectivity(): ConnectivityStatus
+    public function connectivity(?\Illuminate\Support\Carbon $now = null): ConnectivityStatus
     {
-        return $this->device()?->connectivity() ?? ConnectivityStatus::Unknown;
+        return $this->device()?->connectivity($now) ?? ConnectivityStatus::Unknown;
+    }
+
+    /**
+     * Authoritative presentation of the independent connectivity and reported AC
+     * power-state dimensions. Never mutates reported state or desired state.
+     *
+     * @return array{
+     *   connectivity: ConnectivityStatus,
+     *   reported_power: PowerState,
+     *   is_available: bool,
+     *   is_stale: bool,
+     *   label: string,
+     *   tone: string,
+     *   last_heartbeat_at: ?\Illuminate\Support\Carbon,
+     *   last_confirmed_at: ?\Illuminate\Support\Carbon
+     * }
+     */
+    public function presentedPowerState(?\Illuminate\Support\Carbon $now = null): array
+    {
+        $now = $now ? $now->copy() : now();
+        $device = $this->device();
+        $connectivity = $device?->connectivity($now) ?? ConnectivityStatus::Unknown;
+        $snapshot = $this->stateSnapshot;
+        $power = $snapshot?->power_state ?? PowerState::Unknown;
+        $snapshotStale = $snapshot?->isStale() ?? true;
+
+        $isKnownPower = $power === PowerState::KnownOn || $power === PowerState::KnownOff;
+
+        if ($connectivity === ConnectivityStatus::Checking) {
+            return [
+                'connectivity' => $connectivity,
+                'reported_power' => $power,
+                'is_available' => false,
+                'is_stale' => true,
+                'label' => $isKnownPower ? 'AC Unavailable' : 'Unknown',
+                'tone' => $isKnownPower ? 'unavailable' : 'unknown',
+                'last_heartbeat_at' => $device?->last_seen_at,
+                'last_confirmed_at' => $snapshot?->observed_at,
+            ];
+        }
+
+        if ($connectivity === ConnectivityStatus::Offline) {
+            $label = match ($power) {
+                PowerState::KnownOn => 'Last known ON',
+                PowerState::KnownOff => 'Last known OFF',
+                default => 'Unknown',
+            };
+
+            return [
+                'connectivity' => $connectivity,
+                'reported_power' => $power,
+                'is_available' => false,
+                'is_stale' => true,
+                'label' => $label,
+                'tone' => $isKnownPower ? 'stale' : 'unknown',
+                'last_heartbeat_at' => $device?->last_seen_at,
+                'last_confirmed_at' => $snapshot?->observed_at,
+            ];
+        }
+
+        if ($connectivity === ConnectivityStatus::Online) {
+            if (! $isKnownPower) {
+                return [
+                    'connectivity' => $connectivity,
+                    'reported_power' => $power,
+                    'is_available' => false,
+                    'is_stale' => $snapshotStale,
+                    'label' => $power === PowerState::Stale ? 'Stale' : 'Unknown',
+                    'tone' => $power === PowerState::Stale ? 'stale' : 'unknown',
+                    'last_heartbeat_at' => $device?->last_seen_at,
+                    'last_confirmed_at' => $snapshot?->observed_at,
+                ];
+            }
+
+            if ($snapshotStale) {
+                return [
+                    'connectivity' => $connectivity,
+                    'reported_power' => $power,
+                    'is_available' => false,
+                    'is_stale' => true,
+                    'label' => 'Stale '.$power->shortLabel(),
+                    'tone' => 'stale',
+                    'last_heartbeat_at' => $device?->last_seen_at,
+                    'last_confirmed_at' => $snapshot?->observed_at,
+                ];
+            }
+
+            return [
+                'connectivity' => $connectivity,
+                'reported_power' => $power,
+                'is_available' => true,
+                'is_stale' => false,
+                'label' => $power->shortLabel(),
+                'tone' => $power === PowerState::KnownOn ? 'on' : 'off',
+                'last_heartbeat_at' => $device?->last_seen_at,
+                'last_confirmed_at' => $snapshot?->observed_at,
+            ];
+        }
+
+        // Connectivity is Unknown (no device assigned or never seen).
+        $label = $isKnownPower
+            ? ($snapshotStale ? 'Last known '.$power->shortLabel() : $power->shortLabel())
+            : 'Unknown';
+
+        return [
+            'connectivity' => $connectivity,
+            'reported_power' => $power,
+            'is_available' => false,
+            'is_stale' => true,
+            'label' => $label,
+            'tone' => $isKnownPower ? 'stale' : 'unknown',
+            'last_heartbeat_at' => $device?->last_seen_at,
+            'last_confirmed_at' => $snapshot?->observed_at,
+        ];
     }
 
     public function locationLabel(): string

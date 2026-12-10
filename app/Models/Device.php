@@ -72,7 +72,7 @@ class Device extends Model
         return $this->hasMany(DeviceEvent::class);
     }
 
-    public function connectivity(): ConnectivityStatus
+    public function connectivity(?\Illuminate\Support\Carbon $now = null): ConnectivityStatus
     {
         if (in_array($this->status, ['revoked', 'suspended', 'unprovisioned'], true)) {
             return ConnectivityStatus::Offline;
@@ -82,20 +82,22 @@ class Device extends Model
             return ConnectivityStatus::Unknown;
         }
 
-        // The global polling interval is stored in SECONDS.
+        $now = $now ? $now->copy() : now();
+
+        // The global polling interval is stored in SECONDS (30–600s).
         $interval = (int) GlobalPollingSetting::getInterval();
 
-        // Device is online while less than one full interval has elapsed.
-        if ($this->last_seen_at->greaterThanOrEqualTo(now()->subSeconds($interval))) {
+        // Online: latest valid heartbeat is within the first expected interval (elapsed <= T).
+        if ($this->last_seen_at->greaterThanOrEqualTo($now->copy()->subSeconds($interval))) {
             return ConnectivityStatus::Online;
         }
 
-        // One complete interval missed: still Checking until the second interval elapses.
-        if ($this->last_seen_at->greaterThanOrEqualTo(now()->subSeconds($interval * 2))) {
+        // Checking: first expected interval missed, before second interval elapses (T < elapsed <= 2*T).
+        if ($this->last_seen_at->greaterThanOrEqualTo($now->copy()->subSeconds($interval * 2))) {
             return ConnectivityStatus::Checking;
         }
 
-        // Device is offline if no heartbeat within two intervals
+        // Offline: second expected interval missed (elapsed > 2*T).
         return ConnectivityStatus::Offline;
     }
 }

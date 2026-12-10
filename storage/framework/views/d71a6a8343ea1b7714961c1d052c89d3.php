@@ -108,6 +108,7 @@
                     <select id="filter-connectivity" name="connectivity" x-model="connectivity" @change="fetchResults" class="select h-[34px] w-[112px] py-0 text-[11.5px]">
                         <option value="">All devices</option>
                         <option value="online">Online</option>
+                        <option value="checking">Checking</option>
                         <option value="offline">Offline</option>
                         <option value="unknown">Unknown</option>
                     </select>

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\ActionType;
 use App\Enums\TargetType;
 use App\Models\AcGroup;
 use App\Models\AcUnit;
@@ -50,6 +51,8 @@ class BulkActionController extends Controller
         return view('operations.bulk', [
             'organization' => $organization,
             'actions' => ActionDefinition::where('organization_id', $organization->id)->active()->orderBy('name')->get(),
+            'actionTypes' => ActionType::options(),
+            'initialActionId' => (int) $request->old('action_definition_id', $request->integer('action_definition_id', 0)),
             'groups' => AcGroup::where('organization_id', $organization->id)->active()->withCount('members')->orderBy('name')->get(),
             'acs' => AcUnit::where('organization_id', $organization->id)->orderBy('asset_code')->get(['id', 'name', 'asset_code', 'status']),
             'sites' => Site::where('organization_id', $organization->id)->orderBy('name')->get(),
