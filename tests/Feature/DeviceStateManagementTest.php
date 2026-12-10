@@ -379,4 +379,214 @@ class DeviceStateManagementTest extends TestCase
             ->assertOk()
             ->assertDontSee($ac->asset_code);
     }
+
+    public function test_four_acs_display_reported_setpoints_without_prior_desired_command_and_preserve_unknown_when_unreported(): void
+    {
+        GlobalPollingSetting::setInterval(30);
+        $org = Organization::factory()->create(['timezone' => 'Asia/Karachi']);
+        $user = User::factory()->create();
+        $org->users()->attach($user->id, ['role' => 'organization_admin', 'is_active' => true]);
+
+        $space = Space::factory()->create(['organization_id' => $org->id]);
+        $model = AcModel::factory()->create();
+        $profile = IrProfile::factory()->create(['ac_model_id' => $model->id]);
+        $version = IrProfileVersion::factory()->create([
+            'ir_profile_id' => $profile->id,
+            'validation_status' => 'validated',
+            'temperature_min_c' => 16,
+            'temperature_max_c' => 30,
+            'temperature_step_c' => 1,
+        ]);
+
+        $specs = [
+            ['code' => 'AC-COMPUTER-01', 'serial' => 'HVAC-ESP32-2026-000002', 'temp' => 22, 'desired' => null],
+            ['code' => 'AC-CONFERENCE-01', 'serial' => 'HVAC-ESP32-2026-000004', 'temp' => 22, 'desired' => null],
+            ['code' => 'AC-FACULTY-01', 'serial' => 'HVAC-ESP32-2026-000003', 'temp' => 22, 'desired' => null],
+            ['code' => 'AC-LECTURE-01', 'serial' => 'HVAC-ESP32-2026-000001', 'temp' => 27, 'desired' => 27],
+        ];
+
+        $acs = [];
+        foreach ($specs as $spec) {
+            $ac = AcUnit::factory()->create([
+                'organization_id' => $org->id,
+                'space_id' => $space->id,
+                'ac_model_id' => $model->id,
+                'ir_profile_version_id' => $version->id,
+                'asset_code' => $spec['code'],
+                'name' => $spec['code'],
+                'desired_power_state' => 'on',
+                'desired_temperature_setpoint_c' => $spec['desired'],
+                'status' => 'active',
+            ]);
+            $device = Device::factory()->create([
+                'organization_id' => $org->id,
+                'serial_number' => $spec['serial'],
+                'status' => 'active',
+            ]);
+            DeviceAssignment::create([
+                'organization_id' => $org->id,
+                'device_id' => $device->id,
+                'ac_unit_id' => $ac->id,
+                'assigned_at' => now(),
+                'is_current' => true,
+            ]);
+
+            // Device sends unified heartbeat with valid reported temperature
+            $this->withHeader('X-Device-Serial', $spec['serial'])
+                ->postJson('/api/v1/heartbeat', ['s' => true, 't' => $spec['temp']])
+                ->assertOk()
+                ->assertJsonPath('data.t', $spec['desired']);
+
+            // Snapshot persisted; desired_temperature_setpoint_c NEVER overwritten by heartbeat
+            $this->assertSame($spec['temp'], $ac->fresh()->stateSnapshot->temperature_setpoint_c);
+            $this->assertSame($spec['desired'], $ac->fresh()->desired_temperature_setpoint_c);
+
+            $acs[$spec['code']] = [$ac, $device];
+        }
+
+        // Also create a 5th AC with genuinely unknown setpoint (no snapshot, no desired) -> must NOT fabricate a temp
+        $unknownAc = AcUnit::factory()->create([
+            'organization_id' => $org->id,
+            'space_id' => $space->id,
+            'ac_model_id' => $model->id,
+            'ir_profile_version_id' => $version->id,
+            'asset_code' => 'AC-UNKNOWN-05',
+            'name' => 'Unknown Temp AC',
+            'desired_temperature_setpoint_c' => null,
+            'status' => 'active',
+        ]);
+
+        // Dashboard grid & table views render effectiveSetpoint (falling back to reportedSetpoint when desired is null, and default 22 when unreported)
+        foreach (['/air-conditioners', '/air-conditioners?view=table'] as $url) {
+            $resp = $this->actingAs($user)->get($url)->assertOk();
+            $resp->assertSee('effectiveSetpoint');
+            $resp->assertSee('defaultSetpoint: 22', false);
+            $resp->assertSee('setpoint: 22', false);
+            $resp->assertSee('setpoint: 27', false);
+            $resp->assertSee('desired_setpoint: null', false);
+        }
+
+        // AC-UNKNOWN-05 resolves to default 22C without fabricating a snapshot or desired value
+        $this->assertSame(22, $unknownAc->fresh()->effectiveTemperatureSetpointC());
+        $this->assertSame('default', $unknownAc->fresh()->effectiveTemperatureSource());
+        $this->assertNull($unknownAc->fresh()->stateSnapshot);
+        $this->assertNull($unknownAc->fresh()->desired_temperature_setpoint_c);
+
+        // Issuing a +1C command on AC-COMPUTER-01 (previously desired=null, reported=22) persists desired=23
+        [$compAc, $compDevice] = $acs['AC-COMPUTER-01'];
+        $this->actingAs($user)
+            ->postJson("/air-conditioners/{$compAc->id}/commands", [
+                'desired_state' => ['temperature_setpoint_c' => 23],
+            ])
+            ->assertStatus(201);
+
+        $this->assertSame(23, $compAc->fresh()->desired_temperature_setpoint_c);
+        $this->assertSame(22, $compAc->fresh()->stateSnapshot->temperature_setpoint_c);
+
+        // Next heartbeat delivers desired t=23; device applies and reports 23 back
+        $this->withHeader('X-Device-Serial', $compDevice->serial_number)
+            ->postJson('/api/v1/heartbeat', ['s' => true, 't' => 22])
+            ->assertOk()
+            ->assertJsonPath('data.t', 23);
+
+        $this->withHeader('X-Device-Serial', $compDevice->serial_number)
+            ->postJson('/api/v1/heartbeat', ['s' => true, 't' => 23])
+            ->assertOk()
+            ->assertJsonPath('data.t', 23);
+
+        $this->assertSame(23, $compAc->fresh()->stateSnapshot->temperature_setpoint_c);
+        $this->assertSame(23, $compAc->fresh()->desired_temperature_setpoint_c);
+    }
+
+    public function test_centralized_default_temperature_policy_priority_clamping_integrity_and_first_adjustment(): void
+    {
+        $this->assertSame(22, (int) config('hvac.default_temperature_setpoint'));
+
+        [$org, $user, $ac, $device] = $this->createSetup(lastSeen: null);
+
+        // 3 & 9 & 10: Both desired and reported are null -> default 22C, never persisted, connectivity/power untouched
+        $this->assertSame(22, $ac->effectiveTemperatureSetpointC());
+        $this->assertSame('default', $ac->effectiveTemperatureSource());
+        $this->assertNull($ac->fresh()->stateSnapshot);
+        $this->assertNull($ac->fresh()->desired_temperature_setpoint_c);
+        $this->assertSame(PowerState::Unknown, $ac->powerState());
+        $this->assertSame(ConnectivityStatus::Unknown, $ac->connectivity());
+
+        // 11: Grid view, Table view, and AC Details all display 22°C consistently
+        $this->actingAs($user)->get('/air-conditioners')->assertOk()->assertSee('defaultSetpoint: 22', false)->assertSee('>22<', false);
+        $this->actingAs($user)->get('/air-conditioners?view=table')->assertOk()->assertSee('defaultSetpoint: 22', false)->assertSee('>22<', false);
+        $this->actingAs($user)->get("/air-conditioners/{$ac->id}")->assertOk()->assertSee('22°C')->assertSee('Default fallback');
+
+        // 4: Invalid/out-of-range reported temperature (e.g., 99C) falls back safely to default 22C
+        $snapshot = AcStateSnapshot::create([
+            'organization_id' => $org->id,
+            'ac_unit_id' => $ac->id,
+            'power_state' => PowerState::Unknown,
+            'temperature_setpoint_c' => 99,
+            'source' => 'device_report',
+            'observed_at' => now(),
+            'received_at' => now(),
+            'quality' => StateQuality::Reported,
+        ]);
+        $ac->load('stateSnapshot');
+        $this->assertSame(22, $ac->effectiveTemperatureSetpointC());
+        $this->assertSame('default', $ac->effectiveTemperatureSource());
+
+        // 2: Valid reported temperature (24C) used when desired is null
+        $snapshot->update(['temperature_setpoint_c' => 24]);
+        $ac->load('stateSnapshot');
+        $this->assertSame(24, $ac->effectiveTemperatureSetpointC());
+        $this->assertSame('reported', $ac->effectiveTemperatureSource());
+
+        // 1: Valid desired temperature (20C) takes priority over reported (24C)
+        $ac->update(['desired_temperature_setpoint_c' => 20]);
+        $this->assertSame(20, $ac->effectiveTemperatureSetpointC());
+        $this->assertSame('desired', $ac->effectiveTemperatureSource());
+
+        // 5: Out-of-range default clamped to AC capability profile bounds
+        $ac->update(['desired_temperature_setpoint_c' => null]);
+        $snapshot->delete();
+        $ac->unsetRelation('stateSnapshot');
+
+        // Profile range [24, 30] -> default 22 clamped up to 24
+        $ac->irProfileVersion->update(['temperature_min_c' => 24, 'temperature_max_c' => 30]);
+        $ac->load('irProfileVersion');
+        $this->assertSame(24, $ac->defaultTemperatureSetpointC());
+        $this->assertSame(24, $ac->effectiveTemperatureSetpointC());
+
+        // Profile range [16, 20] -> default 22 clamped down to 20
+        $ac->irProfileVersion->update(['temperature_min_c' => 16, 'temperature_max_c' => 20]);
+        $ac->load('irProfileVersion');
+        $this->assertSame(20, $ac->defaultTemperatureSetpointC());
+        $this->assertSame(20, $ac->effectiveTemperatureSetpointC());
+
+        // Restore [16, 30] for first-time adjustment lifecycle test
+        $ac->irProfileVersion->update(['temperature_min_c' => 16, 'temperature_max_c' => 30]);
+        $ac->load('irProfileVersion');
+
+        // 12: Out-of-range command still rejected by AcCapabilityValidator (422)
+        $this->actingAs($user)
+            ->postJson("/air-conditioners/{$ac->id}/commands", [
+                'desired_state' => ['temperature_setpoint_c' => 40],
+            ])
+            ->assertStatus(422);
+
+        // 6, 7, 8: First adjustment from default (22 + 1 = 23) creates command, delivers to device, and persists reported state
+        $this->actingAs($user)
+            ->postJson("/air-conditioners/{$ac->id}/commands", [
+                'desired_state' => ['temperature_setpoint_c' => 23],
+            ])
+            ->assertStatus(201);
+
+        $this->assertSame(23, $ac->fresh()->desired_temperature_setpoint_c);
+        $this->assertNull($ac->fresh()->stateSnapshot); // Still no fabricated report before device replies
+
+        $this->withHeader('X-Device-Serial', $device->serial_number)
+            ->postJson('/api/v1/heartbeat', ['s' => true, 't' => 23])
+            ->assertOk()
+            ->assertJsonPath('data.t', 23);
+
+        $this->assertSame(23, $ac->fresh()->stateSnapshot->temperature_setpoint_c);
+        $this->assertSame(ConnectivityStatus::Online, $device->fresh()->connectivity());
+    }
 }

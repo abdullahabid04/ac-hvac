@@ -362,10 +362,15 @@
 <?php $component = $__componentOriginalce262628e3a8d44dc38fd1f3965181bc; ?>
 <?php unset($__componentOriginalce262628e3a8d44dc38fd1f3965181bc); ?>
 <?php endif; ?>
-                    <?php echo e($snapshot?->temperature_setpoint_c !== null ? $snapshot->temperature_setpoint_c.'°C' : 'Unknown'); ?>
-
+                    <?php echo e($ac->effectiveTemperatureSetpointC()); ?>°C
                 </p>
-                <p class="mt-1 text-[10px] text-muted">Target temperature, not room temperature</p>
+                <p class="mt-1 text-[10px] text-muted">
+                    <?php if($ac->effectiveTemperatureSource() === 'default'): ?>
+                        Default fallback — no device report yet
+                    <?php else: ?>
+                        Target temperature, not room temperature
+                    <?php endif; ?>
+                </p>
             </div>
             <div class="stat-card">
                 <p class="filter-label">Today’s ON duration</p>

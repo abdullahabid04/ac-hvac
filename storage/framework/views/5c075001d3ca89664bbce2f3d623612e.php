@@ -211,6 +211,7 @@
                 setpoint: <?php echo e($setpointVal === null ? 'null' : $setpointVal); ?>,
                 desired_power: <?php echo $ac->desired_power_state ? "'" . $ac->desired_power_state . "'" : 'null'; ?>,
                 desired_setpoint: <?php echo e($ac->desired_temperature_setpoint_c === null ? 'null' : $ac->desired_temperature_setpoint_c); ?>,
+                defaultSetpoint: <?php echo e($ac->defaultTemperatureSetpointC()); ?>,
                 min: <?php echo e($minVal); ?>,
                 max: <?php echo e($maxVal); ?>,
                 step: <?php echo e($stepVal); ?>,
@@ -303,7 +304,7 @@
                                 aria-label="Decrease setpoint">
                                 <span class="text-[13px] font-light leading-none">−</span>
                             </button>
-                            <span class="font-semibold text-ink" x-text="desiredSetpoint !== null && desiredSetpoint !== undefined ? desiredSetpoint : '—'"></span><span class="text-[10px] text-muted">°C</span>
+                            <span class="font-semibold text-ink" x-text="effectiveSetpoint !== null ? effectiveSetpoint : '—'"><?php echo e($ac->effectiveTemperatureSetpointC()); ?></span><span class="text-[10px] text-muted">°C</span>
                             <button type="button"
                                 class="btn btn-secondary btn-icon shrink-0 h-6 w-6"
                                 :disabled="! canIncrease || sending"
@@ -367,7 +368,7 @@
                 $obsAt = $snapshot?->observed_at?->toIso8601String() ?? '';
                 $powerVal = $snapshot?->power_state?->value ?? 'unknown';
                 $qualityVal = $snapshot?->quality?->value ?? 'unknown';
-                $setpointVal = $snapshot?->temperature_setpoint_c ?? 'null';
+                $setpointVal = $snapshot?->temperature_setpoint_c;
                 $minVal = $profile?->temperature_min_c ?? 16;
                 $maxVal = $profile?->temperature_max_c ?? 30;
                 $stepVal = (float) ($profile?->temperature_step_c ?? 1);
@@ -391,6 +392,7 @@
                 setpoint: <?php echo e($setpointVal === null ? 'null' : $setpointVal); ?>,
                 desired_power: <?php echo $ac->desired_power_state ? "'" . $ac->desired_power_state . "'" : 'null'; ?>,
                 desired_setpoint: <?php echo e($ac->desired_temperature_setpoint_c === null ? 'null' : $ac->desired_temperature_setpoint_c); ?>,
+                defaultSetpoint: <?php echo e($ac->defaultTemperatureSetpointC()); ?>,
                 min: <?php echo e($minVal); ?>,
                 max: <?php echo e($maxVal); ?>,
                 step: <?php echo e($stepVal); ?>,
@@ -530,7 +532,7 @@
                                 <div class="temp-dial-inner">
                                     <p class="text-[8px] font-semibold uppercase tracking-[0.12em] text-muted">Setpoint</p>
                                     <p class="mt-0.5 temp-text-sm">
-                                        <span x-text="(desiredSetpoint !== null && desiredSetpoint !== undefined) ? desiredSetpoint : '—'"></span><span class="text-[14px] align-top">°C</span>
+                                        <span x-text="effectiveSetpoint !== null ? effectiveSetpoint : '—'"><?php echo e($ac->effectiveTemperatureSetpointC()); ?></span><span class="text-[14px] align-top">°C</span>
                                     </p>
                                 </div>
                             </div>

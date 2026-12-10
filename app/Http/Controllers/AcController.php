@@ -256,6 +256,7 @@ class AcController extends Controller
                 'setpoint' => $ac->stateSnapshot?->temperature_setpoint_c,
                 'desired_power' => $ac->desired_power_state,
                 'desired_setpoint' => $ac->desired_temperature_setpoint_c,
+                'defaultSetpoint' => $ac->defaultTemperatureSetpointC(),
                 'min' => $profile?->temperature_min_c,
                 'max' => $profile?->temperature_max_c,
                 'step' => (float) ($profile?->temperature_step_c ?? 1),

@@ -269,6 +269,80 @@ class AcUnit extends Model
         return (float) ($this->irProfileVersion?->temperature_step_c ?? 1);
     }
 
+    /**
+     * Centralized default operating temperature setpoint clamped to this AC's
+     * capability profile range (if configured). Never persisted as a device report.
+     */
+    public function defaultTemperatureSetpointC(): int
+    {
+        $default = (int) config('hvac.default_temperature_setpoint', 22);
+        $min = $this->temperatureMin();
+        $max = $this->temperatureMax();
+
+        if ($min !== null && $default < $min) {
+            return $min;
+        }
+        if ($max !== null && $default > $max) {
+            return $max;
+        }
+
+        return $default;
+    }
+
+    /**
+     * Validate whether a candidate temperature setpoint is usable for this AC.
+     */
+    public function isValidTemperatureCandidate(mixed $value): bool
+    {
+        if ($value === null || ! is_numeric($value)) {
+            return false;
+        }
+
+        $temp = (int) $value;
+        $min = $this->temperatureMin() ?? 10;
+        $max = $this->temperatureMax() ?? 35;
+
+        return $temp >= $min && $temp <= $max;
+    }
+
+    /**
+     * Resolve effective operating temperature setpoint using priority:
+     * 1. Valid desired setpoint
+     * 2. Valid reported setpoint
+     * 3. Configured default setpoint (clamped to profile bounds)
+     */
+    public function effectiveTemperatureSetpointC(): int
+    {
+        if ($this->isValidTemperatureCandidate($this->desired_temperature_setpoint_c)) {
+            return (int) $this->desired_temperature_setpoint_c;
+        }
+
+        $reported = $this->stateSnapshot?->temperature_setpoint_c;
+        if ($this->isValidTemperatureCandidate($reported)) {
+            return (int) $reported;
+        }
+
+        return $this->defaultTemperatureSetpointC();
+    }
+
+    /**
+     * Identify which source supplied the effective temperature setpoint.
+     *
+     * @return 'desired'|'reported'|'default'
+     */
+    public function effectiveTemperatureSource(): string
+    {
+        if ($this->isValidTemperatureCandidate($this->desired_temperature_setpoint_c)) {
+            return 'desired';
+        }
+
+        if ($this->isValidTemperatureCandidate($this->stateSnapshot?->temperature_setpoint_c)) {
+            return 'reported';
+        }
+
+        return 'default';
+    }
+
     public function supportsProfileControl(): bool
     {
         return $this->irProfileVersion?->isValidated() === true;

@@ -79,7 +79,7 @@
 <?php unset($__componentOriginalce262628e3a8d44dc38fd1f3965181bc); ?>
 <?php endif; ?>
         </a>
-        <a href="<?php echo e(route('operations.actions.index')); ?>" class="nav-card">
+        <a href="<?php echo e(route('operations.bulk.create')); ?>" class="nav-card">
             <span class="icon-tile bg-blue-50 text-blue-600"><?php if (isset($component)) { $__componentOriginalce262628e3a8d44dc38fd1f3965181bc = $component; } ?>
 <?php if (isset($attributes)) { $__attributesOriginalce262628e3a8d44dc38fd1f3965181bc = $attributes; } ?>
 <?php $component = Illuminate\View\AnonymousComponent::resolve(['view' => 'components.icon','data' => ['name' => 'command','size' => 17]] + (isset($attributes) && $attributes instanceof Illuminate\View\ComponentAttributeBag ? $attributes->all() : [])); ?>
@@ -101,8 +101,8 @@
 <?php unset($__componentOriginalce262628e3a8d44dc38fd1f3965181bc); ?>
 <?php endif; ?></span>
             <span class="flex-1">
-                <span class="block text-[12px] font-semibold text-ink">Action catalogue</span>
-                <span class="block text-[10px] text-muted"><?php echo e($actionCount); ?> reusable action(s)</span>
+                <span class="block text-[12px] font-semibold text-ink">Bulk action</span>
+                <span class="block text-[10px] text-muted">Run on groups, filters or ACs</span>
             </span>
             <?php if (isset($component)) { $__componentOriginalce262628e3a8d44dc38fd1f3965181bc = $component; } ?>
 <?php if (isset($attributes)) { $__attributesOriginalce262628e3a8d44dc38fd1f3965181bc = $attributes; } ?>

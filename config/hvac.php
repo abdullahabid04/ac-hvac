@@ -14,6 +14,7 @@ return [
     'command_ttl_seconds' => (int) env('HVAC_COMMAND_TTL_SECONDS', 120),
     'heartbeat_interval_seconds' => 30,
     'default_remote_policy' => env('HVAC_DEFAULT_REMOTE_POLICY', 'disabled'),
+    'default_temperature_setpoint' => (int) env('HVAC_DEFAULT_TEMPERATURE_SETPOINT', 22),
     'temperature_default_step' => 1,
 
     'simulator' => [

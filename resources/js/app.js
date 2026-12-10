@@ -409,12 +409,39 @@ document.addEventListener('alpine:init', () => {
             return String(this.desiredPower).toLowerCase() === 'on' ? 'ON' : 'OFF';
         },
 
+        isValidSetpoint(value) {
+            if (value === null || value === undefined || value === '') {
+                return false;
+            }
+            const num = Number(value);
+            if (! Number.isFinite(num)) {
+                return false;
+            }
+            const min = this.config.min !== null && this.config.min !== undefined ? Number(this.config.min) : 10;
+            const max = this.config.max !== null && this.config.max !== undefined ? Number(this.config.max) : 35;
+            return num >= min && num <= max;
+        },
+
+        get effectiveSetpoint() {
+            if (this.isValidSetpoint(this.desiredSetpoint)) {
+                return Number(this.desiredSetpoint);
+            }
+            if (this.isValidSetpoint(this.reportedSetpoint)) {
+                return Number(this.reportedSetpoint);
+            }
+            if (this.isValidSetpoint(this.config.defaultSetpoint)) {
+                return Number(this.config.defaultSetpoint);
+            }
+            return null;
+        },
+
         get dialPercent() {
-            if (this.reportedSetpoint === null || this.config.min === null || this.config.max === null) {
+            const value = this.effectiveSetpoint;
+            if (value === null || this.config.min === null || this.config.max === null) {
                 return 0;
             }
             const range = Math.max(1, this.config.max - this.config.min);
-            return Math.max(4, Math.min(100, ((this.reportedSetpoint - this.config.min) / range) * 100));
+            return Math.max(4, Math.min(100, ((value - this.config.min) / range) * 100));
         },
 
         get desiredDialPercent() {
@@ -426,11 +453,13 @@ document.addEventListener('alpine:init', () => {
         },
 
         get canDecrease() {
-            return this.config.canControl && this.desiredSetpoint !== null && this.desiredSetpoint > this.config.min;
+            const value = this.effectiveSetpoint;
+            return this.config.canControl && value !== null && value > this.config.min;
         },
 
         get canIncrease() {
-            return this.config.canControl && this.desiredSetpoint !== null && this.desiredSetpoint < this.config.max;
+            const value = this.effectiveSetpoint;
+            return this.config.canControl && value !== null && value < this.config.max;
         },
 
         setPower(position) {
@@ -448,10 +477,10 @@ document.addEventListener('alpine:init', () => {
             }
 
             const step = Number(this.config.step || 1);
-            const base = this.desiredSetpoint ?? this.reportedSetpoint;
+            const base = this.effectiveSetpoint;
 
             if (base === null) {
-                this.error = 'No last-reported setpoint is available. Send a full state command from the device first.';
+                this.error = 'No valid temperature setpoint is available for this AC.';
                 return;
             }
 

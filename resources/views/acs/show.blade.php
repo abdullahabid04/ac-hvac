@@ -133,9 +133,15 @@
                 <p class="filter-label">Temperature setpoint</p>
                 <p class="mt-1.5 flex items-center gap-2 text-[20px] font-bold leading-none text-ink">
                     <x-icon name="thermometer" :size="18" class="text-blue-500" />
-                    {{ $snapshot?->temperature_setpoint_c !== null ? $snapshot->temperature_setpoint_c.'°C' : 'Unknown' }}
+                    {{ $ac->effectiveTemperatureSetpointC() }}°C
                 </p>
-                <p class="mt-1 text-[10px] text-muted">Target temperature, not room temperature</p>
+                <p class="mt-1 text-[10px] text-muted">
+                    @if ($ac->effectiveTemperatureSource() === 'default')
+                        Default fallback — no device report yet
+                    @else
+                        Target temperature, not room temperature
+                    @endif
+                </p>
             </div>
             <div class="stat-card">
                 <p class="filter-label">Today’s ON duration</p>
